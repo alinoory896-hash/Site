@@ -1,0 +1,56 @@
+/* نمودارهای سبک بدون وابستگی خارجی (CSS conic-gradient و SVG بدون inline style غیرضروری) */
+const Charts = (() => {
+  const COL_CLS = ['chart-c0', 'chart-c1', 'chart-c2', 'chart-c3', 'chart-c4', 'chart-c5', 'chart-c6', 'chart-c7'];
+  const COL_HEX = ['#2e9e6b', '#5b8def', '#f3b43f', '#d64545', '#8e6bd1', '#3fb8c9', '#e67e22', '#1abc9c'];
+  const e = Calc.esc;
+
+  /* SVG دونات به‌جای conic-gradient در inline style تا CSP بدون unsafe-inline کاملاً سازگار بماند (P2-12) */
+  function donut(items) {
+    items = items.filter(x => x.value > 0);
+    const t = items.reduce((a, x) => a + x.value, 0);
+    if (!t) return '<small>داده‌ای نیست</small>';
+    const r = 38, cx = 50, cy = 50, circ = 2 * Math.PI * r;
+    let offset = 0;
+    const slices = items.map((x, i) => {
+      const frac = x.value / t;
+      const dash = frac * circ;
+      const el = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${COL_HEX[i % 8]}" stroke-width="20" stroke-dasharray="${dash.toFixed(2)} ${circ.toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}" transform="rotate(-90 ${cx} ${cy})"><title>${e(x.label)}: ${Calc.fmt(x.value)}</title></circle>`;
+      offset += dash;
+      return el;
+    }).join('');
+    return `<div class="donut-wrap"><svg class="donut-svg" viewBox="0 0 100 100" role="img" aria-label="نمودار سهم">${slices}</svg><div class="donut-legend">${items.map((x, i) => `<div><span class="dot ${COL_CLS[i % 8]}"></span>${e(x.label)}: ${Calc.fmt(x.value)} (${Math.round(x.value * 100 / t)}٪)</div>`).join('')}</div></div>`;
+  }
+
+  function line(pts) {
+    if (pts.length < 2) return '<small>برای رسم نمودار حداقل دو ماه داده لازم است</small>';
+    const w = 300, h = 110, vs = pts.map(p => p.value), mn = Math.min(...vs), r = (Math.max(...vs) - mn) || 1;
+    const xy = pts.map((p, i) => [10 + i * (w - 20) / (pts.length - 1), h - 10 - (p.value - mn) / r * (h - 25)]);
+    return `<svg class="line-svg" viewBox="0 0 ${w} ${h + 14}" role="img" aria-label="نمودار روند"><polyline fill="none" stroke="var(--ok)" stroke-width="2" points="${xy.map(a => a.join(',')).join(' ')}"/>${xy.map((a, i) => `<circle cx="${a[0]}" cy="${a[1]}" r="3" fill="var(--ink)"><title>${Calc.fmt(pts[i].value)}</title></circle><text x="${a[0]}" y="${h + 10}" font-size="9" text-anchor="middle" fill="currentColor">${e(pts[i].label.slice(5))}</text>`).join('')}</svg>`;
+  }
+
+  /* P0-7: فقط تراکنش‌های فعال (ابطال‌نشده) */
+  function capitalSeries(n) {
+    const keys = [...new Set(Calc.activeTx(DB.get().transactions).map(t => Calc.monthKey(t.date)))].sort().slice(-n);
+    return keys.map(k => {
+      const [y, m] = k.split('/').map(Number), g = Calc.toGregorian(y, m, Calc.monthDaysJ(y, m));
+      return { label: k, value: Notif.cashAt(g[0] + '-' + String(g[1]).padStart(2, '0') + '-' + String(g[2]).padStart(2, '0')) };
+    });
+  }
+
+  function installmentStatus() {
+    const m = {};
+    Inst.all().forEach(c => c.installments.forEach(i => { const s = Inst.status(i); m[s] = (m[s] || 0) + 1; }));
+    return Object.entries(m).map(([label, value]) => ({ label, value }));
+  }
+
+  function expenseShare() {
+    const m = {};
+    Calc.activeTx(DB.get().transactions).filter(t => t.type === 'expense').forEach(t => {
+      const k = t.category || 'بدون دسته';
+      m[k] = (m[k] || 0) + t.amount;
+    });
+    return Object.entries(m).map(([label, value]) => ({ label, value }));
+  }
+
+  return { donut, line, capitalSeries, installmentStatus, expenseShare };
+})();

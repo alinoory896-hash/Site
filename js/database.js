@@ -1,0 +1,770 @@
+/* لایه داده: ذخیره در LocalStorage با عملیات اتمیک (commit با بازگشت خودکار)
+   پشتیبانی چندتب با revision + storage event / BroadcastChannel
+   اعتبارسنجی کامل schema نسخه ۳ هنگام load، checkRemote و replace
+*/
+const DB = (() => {
+  const KEY = 'capital-manager-v1';
+  const SCHEMA_VERSION = 3;
+  const CORRUPT_PREFIX = KEY + '-corrupt-';
+  const AUTOSNAP_KEY = 'capital-manager-autosnap';
+  const STORAGE_BUDGET_BYTES = 5 * 1024 * 1024; // ~5MB سقف رایج localStorage
+
+  const IN_TYPES = (typeof Calc !== 'undefined' && Calc.IN_TYPES) || ['deposit','income','installment_in','capital_in','recv_in'];
+  const OUT_TYPES = (typeof Calc !== 'undefined' && Calc.OUT_TYPES) || ['withdraw','expense','installment_out','capital_out','pay_out'];
+  const ALL_TX_TYPES = (typeof Calc !== 'undefined' && Calc.ALL_TX_TYPES) || [...IN_TYPES, ...OUT_TYPES, 'transfer'];
+
+  const empty = () => ({
+    version: SCHEMA_VERSION,
+    rev: 0,
+    seq: 0,
+    settings: {
+      name: 'Capital Manager | مدیریت سرمایه',
+      unit: 'تومان',
+      theme: 'light',
+      alertDays: 7,
+      dropPct: 30,
+      allowOverdraft: false,
+      lastBackupAt: null
+    },
+    accounts: [],
+    transactions: [],
+    contracts: [],
+    assets: [],
+    debts: [],
+    planned: [],
+    audit: [],
+    quarantine: []
+  });
+
+  const validIso = value => {
+    if (typeof Calc !== 'undefined' && Calc.isValidIso) return Calc.isValidIso(value);
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const d = new Date(value + 'T00:00:00Z');
+    return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value;
+  };
+  const idOk = id => typeof id === 'string' && /^[a-z0-9]+$/i.test(id);
+
+  /* اعتبارسنجی کامل state */
+  function validate(input, opts = {}) {
+    let obj;
+    try { obj = JSON.parse(JSON.stringify(input)); } catch (_) { return ['ساختار داده قابل بررسی نیست']; }
+    const errs = [];
+    if (!obj || typeof obj !== 'object') {
+      errs.push('داده باید یک شیء باشد');
+      return errs;
+    }
+    if (obj.version == null) obj.version = 1;
+    if (typeof obj.version !== 'number' || !Number.isInteger(obj.version) || obj.version < 1) errs.push('version نامعتبر');
+    if (obj.version > SCHEMA_VERSION) errs.push('نسخه فایل از نسخه این برنامه جدیدتر است');
+    if (obj.rev == null) obj.rev = 0;
+    if (!Number.isSafeInteger(obj.rev) || obj.rev < 0) { if (opts.strict) errs.push('شماره بازبینی داده نامعتبر است'); else obj.rev = 0; }
+    if (obj.seq != null && (!Number.isSafeInteger(obj.seq) || obj.seq < 0)) {
+      if (opts.strict) errs.push('شمارنده ترتیب تراکنش‌ها (seq) نامعتبر است');
+      else obj.seq = 0;
+    }
+
+    // settings؛ در پشتیبان strict مقدارهای امنیتی/مالی ناسازگار باید رد شوند.
+    if (!obj.settings || typeof obj.settings !== 'object' || Array.isArray(obj.settings)) {
+      if (opts.strict) errs.push('تنظیمات پشتیبان نامعتبر است');
+      obj.settings = empty().settings;
+    } else {
+      const bad = (condition, message, key, fallback) => {
+        if (!condition) { if (opts.strict) errs.push(message); else obj.settings[key] = fallback; }
+      };
+      bad(typeof obj.settings.name === 'string', 'نام برنامه نامعتبر است', 'name', empty().settings.name);
+      bad(['تومان','ریال'].includes(obj.settings.unit), 'واحد پول نامعتبر است', 'unit', 'تومان');
+      bad(obj.settings.theme == null || ['light', 'dark'].includes(obj.settings.theme), 'قالب ظاهری نامعتبر است', 'theme', 'light');
+      bad(obj.settings.alertDays == null || (Number.isSafeInteger(obj.settings.alertDays) && obj.settings.alertDays >= 0 && obj.settings.alertDays <= 3650), 'روزهای هشدار نامعتبر است', 'alertDays', 7);
+      bad(obj.settings.dropPct == null || (Number.isSafeInteger(obj.settings.dropPct) && obj.settings.dropPct >= 0 && obj.settings.dropPct <= 100), 'درصد هشدار افت سرمایه نامعتبر است', 'dropPct', 30);
+      bad(typeof obj.settings.allowOverdraft === 'boolean', 'تنظیم اجازه اضافه‌برداشت باید بولی باشد', 'allowOverdraft', false);
+      bad(obj.settings.lastBackupAt == null || (typeof obj.settings.lastBackupAt === 'string' && !Number.isNaN(new Date(obj.settings.lastBackupAt).getTime())), 'تاریخ آخرین پشتیبان نامعتبر است', 'lastBackupAt', null);
+    }
+
+    // arrays
+    const arrays = ['accounts', 'transactions', 'contracts', 'assets', 'debts', 'planned', 'audit'];
+    for (const k of arrays) {
+      if (!Array.isArray(obj[k])) {
+        if (opts.strict) errs.push(`${k} باید آرایه باشد`);
+        else obj[k] = [];
+      }
+    }
+    if (obj.quarantine != null) {
+      if (!Array.isArray(obj.quarantine)) {
+        if (opts.strict) errs.push('quarantine باید آرایه باشد');
+        else obj.quarantine = [];
+      } else if (opts.strict) {
+        for (const q of obj.quarantine) {
+          if (!q || typeof q !== 'object' || typeof q.collection !== 'string' || typeof q.reason !== 'string' || !('record' in q)) {
+            errs.push('ساختار یکی از رکوردهای قرنطینه نامعتبر است');
+            break;
+          }
+        }
+      }
+    }
+
+    // accounts
+    const accIds = new Set();
+    for (const a of (Array.isArray(obj.accounts) ? obj.accounts : [])) {
+      if (!a || typeof a !== 'object') { errs.push('حساب نامعتبر'); continue; }
+      if (!idOk(a.id)) errs.push(`شناسه حساب نامعتبر: ${a.id}`);
+      if (accIds.has(a.id)) errs.push(`شناسه حساب تکراری: ${a.id}`);
+      accIds.add(a.id);
+      if (typeof a.name !== 'string' || !a.name.trim()) errs.push('نام حساب الزامی است');
+      if (!['bank','cash','invest','other','credit'].includes(a.type)) errs.push('نوع حساب نامعتبر است');
+      if (typeof a.opening !== 'number' || !Number.isSafeInteger(a.opening))
+        errs.push(`موجودی اولیه حساب ${a.name} باید عدد صحیح امن باشد`);
+      if (a.archived != null && typeof a.archived !== 'boolean') errs.push('فیلد بایگانی حساب نامعتبر است');
+    }
+
+    // transactions
+    const txIds = new Set();
+    for (const t of (Array.isArray(obj.transactions) ? obj.transactions : [])) {
+      if (!t || typeof t !== 'object') { errs.push('تراکنش نامعتبر'); continue; }
+      if (!idOk(t.id)) errs.push('شناسه تراکنش نامعتبر');
+      if (txIds.has(t.id)) errs.push('شناسه تراکنش تکراری');
+      txIds.add(t.id);
+      if (!ALL_TX_TYPES.includes(t.type)) errs.push('نوع تراکنش نامعتبر است');
+      if (typeof t.amount !== 'number' || !Number.isSafeInteger(t.amount) || t.amount <= 0)
+        errs.push('مبلغ تراکنش باید عدد صحیح امن و مثبت باشد');
+      if (!t.accountId) errs.push('حساب تراکنش الزامی است');
+      if (t.accountId && !accIds.has(t.accountId) && opts.strict)
+        errs.push(`حساب تراکنش یافت نشد: ${t.accountId}`);
+      if (t.type === 'transfer' && (!t.toAccountId || t.toAccountId === t.accountId || !accIds.has(t.toAccountId)))
+        errs.push('حساب مقصد انتقال نامعتبر است');
+      if (t.type !== 'transfer' && t.toAccountId && opts.strict) errs.push('حساب مقصد فقط برای انتقال مجاز است');
+      if (t.toAccountId && !accIds.has(t.toAccountId) && opts.strict) errs.push('حساب مقصد یافت نشد');
+      if (!validIso(t.date)) errs.push(`تاریخ تراکنش نامعتبر: ${t.date}`);
+      if (t.seq != null && (!Number.isSafeInteger(t.seq) || t.seq < 0)) errs.push('شماره ترتیب تراکنش (seq) نامعتبر است');
+    }
+
+    // contracts
+    for (const c of (Array.isArray(obj.contracts) ? obj.contracts : [])) {
+      if (!c || typeof c !== 'object') { errs.push('قرارداد نامعتبر'); continue; }
+      if (!idOk(c.id)) errs.push('شناسه قرارداد نامعتبر');
+      if (!['receive','pay'].includes(c.direction) || !['monthly','weekly','daily','custom'].includes(c.period)) errs.push('جهت یا دوره قرارداد نامعتبر است');
+      if (typeof c.total !== 'number' || !Number.isSafeInteger(c.total) || c.total < 0)
+        errs.push('مبلغ کل قرارداد نامعتبر');
+      if (Array.isArray(c.installments)) {
+        for (const inst of c.installments) {
+          if (!inst || typeof inst !== 'object') { errs.push('قسط نامعتبر است'); continue; }
+          if (inst.payments && Array.isArray(inst.payments)) {
+            const sumP = inst.payments.filter(p => p && !p.voidedAt).reduce((s, p) => s + (p.amount || 0), 0);
+            if (sumP > (inst.amount || 0) + (inst.penalty || 0) + 1)
+              errs.push('جمع پرداخت‌های قسط از مبلغ بیشتر است');
+          }
+        }
+      }
+    }
+
+    // شناسه و ساختار رکوردهای وابسته؛ همه شناسه‌ها در قالب امن و یکتا باشند.
+    for (const id of accIds) if (txIds.has(id)) errs.push('شناسه حساب و تراکنش نباید یکسان باشد: ' + id);
+    const globalIds = new Set([...accIds, ...txIds]);
+    const registerId = (id, label) => {
+      if (!idOk(id)) errs.push('شناسه ' + label + ' نامعتبر است');
+      else if (globalIds.has(id)) errs.push('شناسه تکراری بین رکوردها: ' + id);
+      else globalIds.add(id);
+    };
+    const isV3 = (obj.version || 1) >= 3;
+    for (const c of obj.contracts || []) {
+      if (!c || typeof c !== 'object') continue;
+      registerId(c.id, 'قرارداد');
+      if (!Array.isArray(c.installments)) { errs.push('فهرست اقساط قرارداد نامعتبر است'); continue; }
+      for (const i of c.installments) {
+        if (!i || !Number.isSafeInteger(i.n) || i.n < 1 || !Number.isSafeInteger(i.amount) || i.amount < 0 || !validIso(i.due)) errs.push('ساختار قسط نامعتبر است');
+        if (i) {
+          // P0-5: در v3 فیلدهای penalty، discount، cancelled و payments الزامی و سخت‌گیرانه‌اند.
+          if (isV3 && opts.strict) {
+            if (!Number.isSafeInteger(i.penalty) || i.penalty < 0) errs.push('جریمه قسط باید عدد صحیح امن و غیرمنفی باشد');
+            if (!Number.isSafeInteger(i.discount) || i.discount < 0) errs.push('تخفیف قسط باید عدد صحیح امن و غیرمنفی باشد');
+            if (typeof i.cancelled !== 'boolean') errs.push('وضعیت لغو قسط باید بولی باشد');
+          } else {
+            if (!Number.isSafeInteger(i.penalty || 0) || (i.penalty || 0) < 0 || !Number.isSafeInteger(i.discount || 0) || (i.discount || 0) < 0) errs.push('جریمه یا تخفیف قسط نامعتبر است');
+          }
+          if (!Array.isArray(i.payments)) errs.push('پرداخت‌های قسط باید آرایه باشد');
+          for (const pay of (Array.isArray(i.payments) ? i.payments : [])) {
+            if (!pay || typeof pay !== 'object') { errs.push('پرداخت قسط نامعتبر است'); continue; }
+            registerId(pay.id, 'پرداخت قسط');
+            if (!Number.isSafeInteger(pay.amount) || pay.amount <= 0 || !validIso(pay.date)) errs.push('مبلغ یا تاریخ پرداخت قسط نامعتبر است');
+          }
+        }
+      }
+    }
+    for (const d of obj.debts || []) {
+      if (!d || typeof d !== 'object') { errs.push('بدهی نامعتبر است'); continue; }
+      registerId(d.id, 'بدهی');
+      if (!['recv','pay'].includes(d.kind) || !Number.isSafeInteger(d.total) || d.total <= 0 || !Array.isArray(d.payments) || (d.due && !validIso(d.due))) errs.push('ساختار بدهی/مطالبه نامعتبر است');
+      for (const pay of (Array.isArray(d.payments) ? d.payments : [])) {
+        if (!pay || typeof pay !== 'object') { errs.push('پرداخت بدهی نامعتبر است'); continue; }
+        registerId(pay.id, 'پرداخت بدهی');
+        if (!Number.isSafeInteger(pay.amount) || pay.amount <= 0 || !validIso(pay.date)) errs.push('پرداخت بدهی نامعتبر است');
+      }
+    }
+    for (const p of obj.planned || []) {
+      if (!p || typeof p !== 'object') { errs.push('برنامه مالی نامعتبر است'); continue; }
+      registerId(p.id, 'برنامه');
+      if (!['income','expense'].includes(p.kind) || !Number.isSafeInteger(p.amount) || p.amount <= 0 || !validIso(p.date) || typeof p.done !== 'boolean') errs.push('ساختار برنامه مالی نامعتبر است');
+    }
+    if (obj.settings.categories != null && (!obj.settings.categories || typeof obj.settings.categories !== 'object' || Array.isArray(obj.settings.categories) || Object.entries(obj.settings.categories).some(([k,v]) => !['income','expense'].includes(k) || !Array.isArray(v) || v.some(x => typeof x !== 'string')))) errs.push('ساختار دسته‌بندی‌ها نامعتبر است');
+
+    for (const a of obj.assets || []) {
+      if (!a || typeof a !== 'object') { errs.push('دارایی نامعتبر است'); continue; }
+      registerId(a.id, 'دارایی');
+      if (!['cash','bank','gold','fx','realestate','car','invest','other'].includes(a.type)) errs.push('نوع دارایی نامعتبر است');
+      if (!Number.isSafeInteger(a.initial) || a.initial < 0 || !Number.isSafeInteger(a.current) || a.current < 0) errs.push('ارزش دارایی باید عدد صحیح امن و غیرمنفی باشد');
+    }
+
+    return errs;
+  }
+
+  /* نرمال‌سازی ساختار v3: همه اقساط دارای penalty/discount/cancelled/payments و همه تراکنش‌ها دارای seq */
+  function normalizeInstallments(contracts) {
+    if (!Array.isArray(contracts)) return [];
+    return contracts.map(c => {
+      if (!c || typeof c !== 'object') return c;
+      if (!Array.isArray(c.installments)) return c;
+      c.installments = c.installments.map(i => {
+        if (!i || typeof i !== 'object') return i;
+        return {
+          ...i,
+          penalty: Number.isSafeInteger(i.penalty) && i.penalty >= 0 ? i.penalty : 0,
+          discount: Number.isSafeInteger(i.discount) && i.discount >= 0 ? i.discount : 0,
+          cancelled: typeof i.cancelled === 'boolean' ? i.cancelled : false,
+          payments: Array.isArray(i.payments) ? i.payments : []
+        };
+      });
+      return c;
+    });
+  }
+
+  function assignSeq(s) {
+    let maxSeq = Number.isSafeInteger(s.seq) && s.seq >= 0 ? s.seq : 0;
+    const txs = Array.isArray(s.transactions) ? s.transactions : [];
+    for (const t of txs) {
+      if (t && Number.isSafeInteger(t.seq) && t.seq > maxSeq) maxSeq = t.seq;
+    }
+    const missing = txs.filter(t => t && (!Number.isSafeInteger(t.seq) || t.seq < 1));
+    if (missing.length) {
+      missing.sort((a, b) =>
+        String(a.date || '').localeCompare(String(b.date || '')) ||
+        String(a.createdAt || '').localeCompare(String(b.createdAt || '')) ||
+        String(a.id || '').localeCompare(String(b.id || ''))
+      );
+      for (const t of missing) t.seq = ++maxSeq;
+    }
+    s.seq = maxSeq;
+  }
+
+  function normalize(obj) {
+    const base = empty();
+    const s = Object.assign({}, base, obj);
+    s.settings = Object.assign({}, base.settings, obj.settings || {});
+    if (typeof s.settings.name !== 'string' || !s.settings.name.trim()) s.settings.name = base.settings.name;
+    if (!['تومان','ریال'].includes(s.settings.unit)) s.settings.unit = 'تومان';
+    if (!['light','dark'].includes(s.settings.theme)) s.settings.theme = 'light';
+    if (!Number.isSafeInteger(s.settings.alertDays) || s.settings.alertDays < 0 || s.settings.alertDays > 3650) s.settings.alertDays = 7;
+    if (!Number.isSafeInteger(s.settings.dropPct) || s.settings.dropPct < 0 || s.settings.dropPct > 100) s.settings.dropPct = 30;
+    if (typeof s.settings.allowOverdraft !== 'boolean') s.settings.allowOverdraft = false;
+    if (s.settings.lastBackupAt != null && (typeof s.settings.lastBackupAt !== 'string' || Number.isNaN(new Date(s.settings.lastBackupAt).getTime()))) {
+      s.settings.lastBackupAt = null;
+    }
+    s.accounts = (Array.isArray(obj.accounts) ? obj.accounts : []).map(a => a && typeof a === 'object' ? { ...a, archived: !!a.archived } : a);
+    s.transactions = Array.isArray(obj.transactions) ? obj.transactions : [];
+    s.contracts = normalizeInstallments(Array.isArray(obj.contracts) ? obj.contracts : []);
+    s.assets = Array.isArray(obj.assets) ? obj.assets : [];
+    s.debts = Array.isArray(obj.debts) ? obj.debts : [];
+    s.planned = Array.isArray(obj.planned) ? obj.planned : [];
+    s.audit = Array.isArray(obj.audit) ? obj.audit : [];
+    s.quarantine = Array.isArray(obj.quarantine) ? obj.quarantine : [];
+    s.version = SCHEMA_VERSION;
+    s.rev = Number.isSafeInteger(s.rev) && s.rev >= 0 ? s.rev : 0;
+    assignSeq(s);
+    return s;
+  }
+
+  let state;
+  let lastKnownRev = 0;
+  let writeLocked = false;
+  let storageUnavailable = false;
+  let corruptRaw = null;
+  let storageFailure = null;
+  let cacheEpoch = 0;
+  const listeners = new Set();
+
+  /* رکوردهای منفرد نامعتبر را جدا می‌کند تا یک ورودی خراب کل برنامه را متوقف نکند. */
+  function quarantineInvalidRecords(data) {
+    const out = JSON.parse(JSON.stringify(data));
+    out.quarantine = Array.isArray(out.quarantine) ? out.quarantine : [];
+    const ids = new Set();
+    const take = (key, valid, label) => {
+      const kept = [];
+      for (const record of (Array.isArray(out[key]) ? out[key] : [])) {
+        let reason = '';
+        try { reason = valid(record, ids) || ''; } catch (_) { reason = 'ساختار رکورد قابل بررسی نیست'; }
+        if (!reason) kept.push(record);
+        else out.quarantine.push({ collection: key, label, reason, quarantinedAt: new Date().toISOString(), record });
+      }
+      out[key] = kept;
+    };
+    take('accounts', (a, seen) => {
+      if (!a || typeof a !== 'object') return 'حساب باید شیء باشد';
+      if (!idOk(a.id) || seen.has(a.id)) return 'شناسه حساب نامعتبر یا تکراری است';
+      if (typeof a.name !== 'string' || !a.name.trim()) return 'نام حساب نامعتبر است';
+      if (!['bank','cash','invest','other','credit'].includes(a.type)) return 'نوع حساب نامعتبر است';
+      if (!Number.isSafeInteger(a.opening)) return 'موجودی اولیه باید عدد صحیح امن باشد';
+      seen.add(a.id); return '';
+    }, 'حساب');
+    const accountIds = new Set(out.accounts.map(a => a.id));
+    take('transactions', (t, seen) => {
+      if (!t || typeof t !== 'object') return 'تراکنش باید شیء باشد';
+      if (!idOk(t.id) || seen.has(t.id)) return 'شناسه تراکنش نامعتبر یا تکراری است';
+      if (!ALL_TX_TYPES.includes(t.type)) return 'نوع تراکنش نامعتبر است';
+      if (!Number.isSafeInteger(t.amount) || t.amount <= 0) return 'مبلغ تراکنش نامعتبر است';
+      if (!accountIds.has(t.accountId) || (t.type === 'transfer' && (!accountIds.has(t.toAccountId) || t.toAccountId === t.accountId)) || (t.type !== 'transfer' && t.toAccountId)) return 'حساب مرتبط با تراکنش وجود ندارد یا انتقال ناسازگار است';
+      if (!validIso(t.date)) return 'تاریخ تراکنش نامعتبر است';
+      seen.add(t.id); return '';
+    }, 'تراکنش');
+    take('contracts', (c, seen) => {
+      if (!c || typeof c !== 'object') return 'قرارداد باید شیء باشد';
+      if (!idOk(c.id) || seen.has(c.id)) return 'شناسه قرارداد نامعتبر یا تکراری است';
+      if (!['receive','pay'].includes(c.direction) || !['monthly','weekly','daily','custom'].includes(c.period)) return 'جهت یا دوره قرارداد نامعتبر است';
+      if (!Number.isSafeInteger(c.total) || c.total < 0 || !Array.isArray(c.installments)) return 'مبلغ یا اقساط قرارداد نامعتبر است';
+      for (const i of c.installments) {
+        if (!i || !Number.isSafeInteger(i.n) || i.n < 1 || !Number.isSafeInteger(i.amount) || i.amount < 0 || !validIso(i.due) || !Array.isArray(i.payments)) return 'ساختار یکی از اقساط نامعتبر است';
+        for (const pay of i.payments) if (!pay || !idOk(pay.id) || !Number.isSafeInteger(pay.amount) || pay.amount <= 0 || !validIso(pay.date)) return 'پرداخت قسط نامعتبر است';
+      }
+      seen.add(c.id); return '';
+    }, 'قرارداد');
+    take('debts', (d, seen) => {
+      if (!d || typeof d !== 'object') return 'بدهی باید شیء باشد';
+      if (!idOk(d.id) || seen.has(d.id)) return 'شناسه بدهی نامعتبر یا تکراری است';
+      if (!['recv','pay'].includes(d.kind) || !Number.isSafeInteger(d.total) || d.total <= 0 || !Array.isArray(d.payments) || (d.due && !validIso(d.due))) return 'ساختار بدهی نامعتبر است';
+      for (const pay of d.payments) if (!pay || !idOk(pay.id) || !Number.isSafeInteger(pay.amount) || pay.amount <= 0 || !validIso(pay.date)) return 'پرداخت بدهی نامعتبر است';
+      seen.add(d.id); return '';
+    }, 'بدهی');
+    take('assets', (a, seen) => {
+      if (!a || typeof a !== 'object') return 'دارایی باید شیء باشد';
+      if (!idOk(a.id) || seen.has(a.id)) return 'شناسه دارایی نامعتبر یا تکراری است';
+      if (!['cash','bank','gold','fx','realestate','car','invest','other'].includes(a.type)) return 'نوع دارایی نامعتبر است';
+      if (!Number.isSafeInteger(a.initial) || a.initial < 0 || !Number.isSafeInteger(a.current) || a.current < 0) return 'ارزش دارایی نامعتبر است';
+      seen.add(a.id); return '';
+    }, 'دارایی');
+    take('planned', (x, seen) => {
+      if (!x || typeof x !== 'object') return 'برنامه باید شیء باشد';
+      if (!idOk(x.id) || seen.has(x.id)) return 'شناسه برنامه نامعتبر یا تکراری است';
+      if (!['income','expense'].includes(x.kind) || !Number.isSafeInteger(x.amount) || x.amount <= 0 || !validIso(x.date) || typeof x.done !== 'boolean') return 'ساختار برنامه نامعتبر است';
+      seen.add(x.id); return '';
+    }, 'برنامه مالی');
+    return out;
+  }
+
+  function loadSafeObject(parsed) {
+    if (!parsed || typeof parsed !== 'object') throw new Error('ساختار داده نامعتبر است');
+    if (parsed.version > SCHEMA_VERSION) {
+      writeLocked = true;
+      storageFailure = new Error('نسخه داده جدیدتر از برنامه است');
+      return null;
+    }
+    const fromVersion = parsed.version || 1;
+    const migrated = migrate(fromVersion, parsed);
+    const quarantined = quarantineInvalidRecords(migrated);
+    const errs = validate(quarantined, { strict: false });
+    if (errs.length) console.warn('DB load validation warnings:', errs);
+    return normalize(quarantined);
+  }
+
+  function loadFromStorage() {
+    try {
+      const raw = localStorage.getItem(KEY);
+      if (!raw) return empty();
+      let parsed;
+      try { parsed = JSON.parse(raw); }
+      catch (e) {
+        corruptRaw = raw; writeLocked = true;
+        try { localStorage.setItem(CORRUPT_PREFIX + Date.now(), raw); } catch (backupError) { storageFailure = backupError; }
+        return empty();
+      }
+      const loaded = loadSafeObject(parsed);
+      return loaded || empty();
+    } catch (e) {
+      storageUnavailable = true; storageFailure = e;
+      console.error('DB load failed', e);
+      return empty();
+    }
+  }
+
+  state = loadFromStorage();
+  lastKnownRev = state.rev || 0;
+
+  const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  const nextSeq = s => {
+    const cur = Number.isSafeInteger(s.seq) && s.seq >= 0 ? s.seq : 0;
+    s.seq = cur + 1;
+    return s.seq;
+  };
+
+  /* P0-2: بررسی ثبات ارجاعی پیش از commit (حتی تراکنش‌های ابطال‌شده باید حساب معتبر داشته باشند) */
+  function assertReferentialIntegrity(s) {
+    const accIds = new Set((s.accounts || []).map(a => a && a.id).filter(Boolean));
+    for (const t of (s.transactions || [])) {
+      if (!t || typeof t !== 'object') continue;
+      if (!accIds.has(t.accountId)) {
+        throw new Error('ثبات ارجاعی نقض شده: حساب تراکنش ' + (t.title || t.id) + ' وجود ندارد.');
+      }
+      if (t.type === 'transfer' && (!t.toAccountId || t.toAccountId === t.accountId || !accIds.has(t.toAccountId))) {
+        throw new Error('ثبات ارجاعی نقض شده: حساب مقصد انتقال ' + (t.title || t.id) + ' نامعتبر است.');
+      }
+    }
+  }
+
+  /* P0-8: مقایسه ترتیب تراکنش‌ها بر اساس (date, seq, id) */
+  function compareTx(a, b) {
+    const dc = String(a.date || '').localeCompare(String(b.date || ''));
+    if (dc !== 0) return dc;
+    const sa = Number.isSafeInteger(a.seq) ? a.seq : 0;
+    const sb = Number.isSafeInteger(b.seq) ? b.seq : 0;
+    if (sa !== sb) return sa - sb;
+    return String(a.id || '').localeCompare(String(b.id || ''));
+  }
+
+  /* P0-8: محاسبه نقاط نقض کف موجودی پایان روز (حساب‌های credit از محدودیت منفی مستثنی‌اند) */
+  function findBalanceViolations(s) {
+    const violations = [];
+    const txByAcc = new Map();
+    for (const a of (s.accounts || [])) txByAcc.set(a.id, []);
+    for (const t of (s.transactions || [])) {
+      if (!t || t.voidedAt) continue;
+      if (txByAcc.has(t.accountId)) txByAcc.get(t.accountId).push(t);
+      if (t.type === 'transfer' && t.toAccountId && txByAcc.has(t.toAccountId)) txByAcc.get(t.toAccountId).push(t);
+    }
+    for (const account of (s.accounts || [])) {
+      let balance = Number.isSafeInteger(account.opening) ? account.opening : 0;
+      const floor = Math.min(0, balance);
+      const isCredit = account.type === 'credit';
+      const ledger = (txByAcc.get(account.id) || []).slice().sort(compareTx);
+      // تجمیع بر اساس تاریخ تا کف روی مانده پایان روز بررسی شود
+      const daily = new Map();
+      for (const t of ledger) {
+        const d = t.date || '';
+        let delta = 0;
+        if (t.type === 'transfer') delta = t.accountId === account.id ? -t.amount : t.amount;
+        else if (t.accountId === account.id && IN_TYPES.includes(t.type)) delta = t.amount;
+        else if (t.accountId === account.id && OUT_TYPES.includes(t.type)) delta = -t.amount;
+        const next = (daily.get(d) || 0) + delta;
+        if (!Number.isSafeInteger(next)) {
+          throw new Error('موجودی حساب «' + account.name + '» از محدوده عدد صحیح امن خارج می‌شود.');
+        }
+        daily.set(d, next);
+      }
+      const dates = [...daily.keys()].sort();
+      for (const d of dates) {
+        balance += daily.get(d);
+        if (!Number.isSafeInteger(balance)) {
+          throw new Error('موجودی حساب «' + account.name + '» از محدوده عدد صحیح امن خارج می‌شود.');
+        }
+        if (!isCredit && balance < floor) {
+          violations.push({ accountId: account.id, accountName: account.name, date: d, balance });
+        }
+      }
+    }
+    return violations;
+  }
+
+  /* P0-8: اگر allowOverdraft خاموش است، فقط نقض‌های جدید (که قبلاً وجود نداشتند) مسدود می‌شوند؛
+     بنابراین تاریخچه منفی قدیمی مانع خاموش‌کردن allowOverdraft یا اصلاحات دیگر نمی‌شود. */
+  function assertLedgerBalances(s, prevSnapshot) {
+    const allowOverdraft = !!(s.settings && s.settings.allowOverdraft);
+    const violations = findBalanceViolations(s); // همیشه سرریز عدد صحیح امن را کنترل می‌کند
+    if (allowOverdraft) return;
+    if (!violations.length) return;
+    if (prevSnapshot) {
+      let prevViolations = [];
+      try {
+        const prevObj = typeof prevSnapshot === 'string' ? JSON.parse(prevSnapshot) : prevSnapshot;
+        prevViolations = findBalanceViolations(prevObj);
+      } catch (_) { prevViolations = []; }
+      const prevMap = new Map();
+      for (const v of prevViolations) {
+        const key = v.accountId + '|' + v.date;
+        const cur = prevMap.get(key);
+        if (cur === undefined || v.balance < cur) prevMap.set(key, v.balance);
+      }
+      // P5-1: اگر قبلاً در همان (حساب، تاریخ) نقض وجود داشته و موجودی جدید بدتر نشده (یا بهبود یافته)، مجاز است.
+      const newOnes = violations.filter(v => {
+        const key = v.accountId + '|' + v.date;
+        if (!prevMap.has(key)) return true;
+        return v.balance < prevMap.get(key);
+      });
+      if (!newOnes.length) return;
+      const first = newOnes[0];
+      throw new Error('این عملیات باعث منفی‌شدن موجودی حساب «' + first.accountName + '» در تاریخ ' + (first.date || 'نامشخص') + ' می‌شود.');
+    }
+    const first = violations[0];
+    throw new Error('این عملیات باعث منفی‌شدن موجودی حساب «' + first.accountName + '» در تاریخ ' + (first.date || 'نامشخص') + ' می‌شود.');
+  }
+
+  function restoreInPlace(snapshot) {
+    const restored = JSON.parse(snapshot);
+    Object.keys(state).forEach(k => { if (!(k in restored)) delete state[k]; });
+    Object.assign(state, restored);
+  }
+  function applyInPlace(nextObj) {
+    Object.keys(state).forEach(k => { if (!(k in nextObj)) delete state[k]; });
+    Object.assign(state, nextObj);
+    cacheEpoch++;
+  }
+
+  function commit(fn) {
+    if (writeLocked) throw new Error('ذخیره‌سازی قفل شده است؛ ابتدا داده خراب را بازیابی یا آگاهانه پاک‌سازی کنید.');
+    if (storageUnavailable) throw new Error('فضای ذخیره‌سازی مرورگر در دسترس نیست؛ خروجی پشتیبان بگیرید یا دسترسی مرورگر را فعال کنید.');
+    let snap = JSON.stringify(state), oldRev = state.rev || 0, oldKnown = lastKnownRev, remoteLoaded = false;
+    try {
+      const raw = localStorage.getItem(KEY);
+      if (raw) {
+        const latest = JSON.parse(raw);
+        if (latest.rev != null && (!Number.isSafeInteger(latest.rev) || latest.rev < 0)) {
+          writeLocked = true;
+          throw new Error('شماره بازبینی داده ذخیره‌شده نامعتبر است؛ برای جلوگیری از بازنویسی، ذخیره‌سازی قفل شد.');
+        }
+        if ((latest.rev || 0) > lastKnownRev) {
+          const remote = loadSafeObject(latest);
+          if (!remote) throw new Error('داده تب دیگری نسخه جدیدتری دارد؛ ذخیره‌سازی قفل شد.');
+          applyInPlace(remote);
+          lastKnownRev = remote.rev;
+          remoteLoaded = true;
+          listeners.forEach(cb => { try { cb({ type: 'remote', rev: remote.rev }); } catch (_) {} });
+          throw new Error('داده در تب دیگری تغییر کرده است؛ اطلاعات تازه بارگذاری شد. عملیات را دوباره بررسی و ثبت کنید.');
+        }
+      }
+      fn(state);
+      assignSeq(state);
+      assertReferentialIntegrity(state);
+      assertLedgerBalances(state, snap);
+      state.version = SCHEMA_VERSION;
+      state.rev = oldRev + 1;
+      const serialized = JSON.stringify(state);
+      localStorage.setItem(KEY, serialized);
+      lastKnownRev = state.rev;
+      cacheEpoch++;
+      try {
+        if (typeof BroadcastChannel !== 'undefined') { const bc = new BroadcastChannel('capital-manager'); bc.postMessage({ type: 'state-changed', rev: state.rev }); bc.close(); }
+      } catch (_) {}
+      listeners.forEach(cb => { try { cb({ type: 'commit', rev: state.rev }); } catch (_) {} });
+    } catch (e) {
+      if (!remoteLoaded) { restoreInPlace(snap); state.rev = oldRev; lastKnownRev = oldKnown; cacheEpoch++; }
+      if (e && (e.name === 'QuotaExceededError' || e.code === 22)) storageFailure = e;
+      throw e;
+    }
+  }
+
+  const get = () => state;
+  const getCacheEpoch = () => cacheEpoch;
+
+  function withExclusiveLock(fn) {
+    if (typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function') {
+      return navigator.locks.request(KEY + ':commit', { mode: 'exclusive' }, fn);
+    }
+    return fn();
+  }
+  function commitWithLock(fn) { return withExclusiveLock(() => commit(fn)); }
+
+  function replace(obj) {
+    const preErrs = validate(obj, { strict: true });
+    if (preErrs.length) {
+      throw new Error('فایل پشتیبان معتبر نیست:\n' + preErrs.slice(0, 8).join('\n'));
+    }
+    const migrated = migrate(obj && obj.version ? obj.version : 1, obj);
+    const errs = validate(migrated, { strict: true });
+    if (errs.length) {
+      throw new Error('فایل پشتیبان معتبر نیست:\n' + errs.slice(0, 8).join('\n'));
+    }
+    commit(s => {
+      const normalized = normalize(migrated);
+      normalized.rev = (state.rev || 0) + 1;
+      Object.keys(s).forEach(k => delete s[k]);
+      Object.assign(s, normalized);
+    });
+  }
+  function replaceWithLock(obj) { return withExclusiveLock(() => replace(obj)); }
+
+  function saveAutoSnapshot(obj) {
+    try {
+      localStorage.setItem(AUTOSNAP_KEY, JSON.stringify({ at: new Date().toISOString(), data: obj }));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+  function getAutoSnapshot() {
+    try {
+      const raw = localStorage.getItem(AUTOSNAP_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /* جایگزینی/بازیابی با یک setItem نهایی؛ هرگز کلید فعال را پیش از موفقیت حذف نمی‌کنیم. */
+  function persistReplacement(candidate, preserveCorrupt = true) {
+    const migrated = migrate(candidate && candidate.version ? candidate.version : 1, candidate);
+    const errs = validate(migrated, { strict: true });
+    if (errs.length) throw new Error('فایل پشتیبان معتبر نیست:\n' + errs.slice(0, 8).join('\n'));
+    const next = normalize(migrated);
+    next.rev = Math.max(Number.isSafeInteger(lastKnownRev) ? lastKnownRev : 0, Number.isSafeInteger(state.rev) ? state.rev : 0) + 1;
+    assertReferentialIntegrity(next);
+    assertLedgerBalances(next, null);
+
+    if (preserveCorrupt && corruptRaw != null) {
+      localStorage.setItem(CORRUPT_PREFIX + Date.now(), corruptRaw);
+    }
+    const serialized = JSON.stringify(next);
+    localStorage.setItem(KEY, serialized);
+
+    applyInPlace(next);
+    lastKnownRev = next.rev;
+    writeLocked = false;
+    storageUnavailable = false;
+    storageFailure = null;
+    corruptRaw = null;
+    try {
+      if (typeof BroadcastChannel !== 'undefined') { const bc = new BroadcastChannel('capital-manager'); bc.postMessage({ type: 'state-changed', rev: next.rev }); bc.close(); }
+    } catch (_) {}
+    listeners.forEach(cb => { try { cb({ type: 'commit', rev: next.rev }); } catch (_) {} });
+    return state;
+  }
+
+  function recover(obj) {
+    try { return persistReplacement(obj, true); }
+    catch (e) { storageFailure = e; throw e; }
+  }
+  function recoverWithLock(obj) { return withExclusiveLock(() => recover(obj)); }
+  function startFresh() {
+    try { return persistReplacement(empty(), true); }
+    catch (e) { storageFailure = e; throw e; }
+  }
+  function startFreshWithLock() { return withExclusiveLock(() => startFresh()); }
+
+  /* P1-1: به‌روزرسانی درجا با migrate/quarantine/normalize هنگام تغییر تب دیگر */
+  function checkRemote() {
+    try {
+      const raw = localStorage.getItem(KEY);
+      if (!raw) return false;
+      let parsed;
+      try { parsed = JSON.parse(raw); }
+      catch (e) {
+        corruptRaw = raw;
+        writeLocked = true;
+        storageFailure = e;
+        listeners.forEach(fn => { try { fn({ type: 'locked', reason: 'داده تب دیگر خراب است' }); } catch (_) {} });
+        return false;
+      }
+      if (parsed && parsed.version > SCHEMA_VERSION) {
+        writeLocked = true;
+        storageFailure = new Error('نسخه داده تب دیگر جدیدتر از برنامه است');
+        listeners.forEach(fn => { try { fn({ type: 'locked', reason: 'نسخه داده تب دیگر جدیدتر است' }); } catch (_) {} });
+        return false;
+      }
+      const remoteRev = parsed.rev || 0;
+      if (!Number.isSafeInteger(remoteRev) || remoteRev < 0) {
+        writeLocked = true;
+        storageFailure = new Error('شماره بازبینی داده دیگر نامعتبر است');
+        listeners.forEach(fn => { try { fn({ type: 'locked', reason: 'شماره بازبینی نامعتبر است' }); } catch (_) {} });
+        return false;
+      }
+      if (remoteRev > lastKnownRev) {
+        const next = loadSafeObject(parsed);
+        if (!next) return false;
+        applyInPlace(next);
+        lastKnownRev = remoteRev;
+        listeners.forEach(fn => { try { fn({ type: 'remote', rev: remoteRev }); } catch (_) {} });
+        return true;
+      }
+    } catch (e) {
+      console.warn('checkRemote failed', e);
+    }
+    return false;
+  }
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('storage', e => {
+      if (e.key === KEY && e.newValue) checkRemote();
+    });
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        const bc = new BroadcastChannel('capital-manager');
+        bc.onmessage = msg => {
+          if (msg.data && msg.data.type === 'state-changed') checkRemote();
+        };
+      }
+    } catch (_) {}
+  }
+
+  function onChange(fn) {
+    listeners.add(fn);
+    return () => listeners.delete(fn);
+  }
+
+  /* مهاجرت ساختار داده از نسخه ۱ ← ۲ ← ۳ بدون تغییر ورودی اصلی */
+  function migrate(fromVersion, data) {
+    if (!data || typeof data !== 'object') throw new Error('ساختار داده برای مهاجرت نامعتبر است');
+    const out = JSON.parse(JSON.stringify(data));
+    if (fromVersion > SCHEMA_VERSION) throw new Error('نسخه داده پشتیبانی نمی‌شود');
+    if (fromVersion < 2) {
+      out.accounts = Array.isArray(out.accounts) ? out.accounts.map(a => a && typeof a === 'object' ? ({ ...a, opening: Number.isSafeInteger(a.opening) ? a.opening : 0 }) : a) : [];
+      if (out.settings == null) out.settings = empty().settings;
+      else if (out.settings && typeof out.settings === 'object' && !Array.isArray(out.settings)) out.settings = Object.assign({}, empty().settings, out.settings);
+      for (const key of ['transactions','contracts','assets','debts','planned','audit','quarantine']) {
+        if (out[key] == null) out[key] = [];
+      }
+      out.version = 2;
+    }
+    if (fromVersion < 3) {
+      out.settings = Object.assign({}, empty().settings, out.settings && typeof out.settings === 'object' && !Array.isArray(out.settings) ? out.settings : {});
+      if (out.settings.lastBackupAt === undefined) out.settings.lastBackupAt = null;
+      out.accounts = Array.isArray(out.accounts) ? out.accounts.map(a => a && typeof a === 'object' ? ({ ...a, archived: !!a.archived }) : a) : [];
+      out.contracts = normalizeInstallments(Array.isArray(out.contracts) ? out.contracts : []);
+      if (out.quarantine == null) out.quarantine = [];
+      assignSeq(out);
+      out.version = 3;
+    }
+    out.version = SCHEMA_VERSION;
+    return out;
+  }
+
+  /* P1-2: استفاده از commitWithLock به‌جای commit خام */
+  function log(action, detail) {
+    return commitWithLock(s => {
+      s.audit = s.audit || [];
+      s.audit.push({ id: uid(), at: new Date().toISOString(), action: String(action || '').slice(0, 60), detail: String(detail || '').slice(0, 200) });
+      if (s.audit.length > 500) s.audit = s.audit.slice(-500);
+    });
+  }
+
+  /* P1-8: تخمین مصرف فضای localStorage برای هشدار ظرفیت (۷۰٪) */
+  function storageStats() {
+    try {
+      const raw = localStorage.getItem(KEY) || '';
+      const bytes = raw.length * 2; // UTF-16 estimate
+      const pct = Math.min(100, Math.round((bytes / STORAGE_BUDGET_BYTES) * 100));
+      return { bytes, budget: STORAGE_BUDGET_BYTES, pct, nearLimit: pct >= 70 };
+    } catch (_) {
+      return { bytes: 0, budget: STORAGE_BUDGET_BYTES, pct: 0, nearLimit: false };
+    }
+  }
+
+  /* P1-5: بازگرداندن لیست قرنطینه و خروجی */
+  function clearQuarantine() {
+    return commitWithLock(s => { s.quarantine = []; });
+  }
+
+  return {
+    SCHEMA_VERSION, get, getCacheEpoch, commit, commitWithLock,
+    supportsAtomicLocks: () => typeof navigator !== 'undefined' && !!(navigator.locks && typeof navigator.locks.request === 'function'),
+    uid, nextSeq, compareTx, replace, replaceWithLock, recover, recoverWithLock,
+    startFreshWithLock, startFresh, saveAutoSnapshot, getAutoSnapshot,
+    empty, validate, quarantineInvalidRecords, checkRemote, onChange, migrate, log,
+    storageStats, clearQuarantine, findBalanceViolations,
+    KEY, AUTOSNAP_KEY,
+    recoveryInfo: () => ({ writeLocked, storageUnavailable, corruptRaw, storageFailure }),
+    downloadCorruptRaw: () => corruptRaw
+  };
+})();
