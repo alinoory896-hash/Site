@@ -6,6 +6,7 @@ const money = n => (n < 0 ? Calc.fmtSigned(n) : Calc.fmt(n)) + ' ' + esc(DB.get(
 const safe = async fn => { try { await fn(); } catch (e) { toast(e && e.message ? e.message : 'عملیات انجام نشد'); } };
 
 const THEME_KEY = 'capital-manager-theme';
+const APP_NAME = 'Capital Manager | مدیریت سرمایه';
 const PIN_KEY = 'capital-manager-pin-v1';
 const ERR_LOG_KEY = 'capital-manager-errors';
 const PAGES = {
@@ -163,7 +164,8 @@ const jNow = () => Calc.isoToJ(Calc.todayIso());
 function nav() {
   const ic = { dashboard: 'home', transactions: 'swap', debts: 'users', installments: 'card', capital: 'trend', calendar: 'calendar', notifications: 'bell', reports: 'chart', accounts: 'wallet', settings: 'settings' };
   $('#nav').innerHTML = Object.entries(PAGES).map(([k, v]) => `<a class="${k === page ? 'on' : ''}" href="#${k}"${k === page ? ' aria-current="page"' : ''} data-action="go" data-id="${k}">${UI.icon(ic[k], 20)}${v}</a>`).join('');
-  $('#appName').textContent = DB.get().settings.name.split('|').pop().trim() || 'مدیریت سرمایه';
+  $('#appName').textContent = 'مدیریت سرمایه';
+  document.title = APP_NAME;
   $('#tabs').innerHTML = [['dashboard', 'home', 'داشبورد'], ['transactions', 'swap', 'تراکنش'], ['gap'], ['installments', 'card', 'اقساط'], ['menu', 'menu', 'منو']]
     .map(t => t[0] === 'gap' ? '<span class="gap"></span>' : `<a class="${t[0] === page ? 'on' : ''}" href="${t[0] === 'menu' ? '#' : ('#' + t[0])}"${t[0] === page ? ' aria-current="page"' : ''} data-action="${t[0] === 'menu' ? 'menu' : 'go'}" data-id="${t[0]}">${UI.icon(t[1], 22)}<span>${t[2]}</span></a>`).join('');
 }
@@ -363,7 +365,7 @@ function accounts() {
   <div class="card tw">
     <label class="toggle-row"><input type="checkbox" ${SHOW_ARCHIVED_ACC ? 'checked' : ''} data-change="toggle-archived-acc"> نمایش حساب‌های بایگانی‌شده</label>
     <table><tr><th>نام</th><th>نوع</th><th>موجودی فعلی</th><th>وضعیت</th><th></th></tr>
-    ${all.map(x => `<tr><td>${esc(x.name)} ${x.demo ? '<span class="tag">DEMO</span>' : ''}</td><td>${esc(Accounts.TYPES[x.type] || x.type)}</td><td>${money(Accounts.balance(x))}</td><td>${x.archived ? '<span class="st chip-muted">بایگانی</span>' : '<span class="st chip-ok">فعال</span>'}</td><td><button type="button" data-action="rename-acc" data-id="${x.id}">تغییر نام</button> <button type="button" data-action="archive-acc" data-id="${x.id}" data-flag="${x.archived ? '0' : '1'}">${x.archived ? 'بازگردانی' : 'بایگانی'}</button> <button type="button" class="d" data-action="del-acc" data-id="${x.id}">حذف</button></td></tr>`).join('') || '<tr><td colspan="5">حسابی ثبت نشده است.</td></tr>'}
+    ${all.map(x => `<tr><td>${esc(x.name)}</td><td>${esc(Accounts.TYPES[x.type] || x.type)}</td><td>${money(Accounts.balance(x))}</td><td>${x.archived ? '<span class="st chip-muted">بایگانی</span>' : '<span class="st chip-ok">فعال</span>'}</td><td><button type="button" data-action="rename-acc" data-id="${x.id}">تغییر نام</button> <button type="button" data-action="archive-acc" data-id="${x.id}" data-flag="${x.archived ? '0' : '1'}">${x.archived ? 'بازگردانی' : 'بایگانی'}</button> <button type="button" class="d" data-action="del-acc" data-id="${x.id}">حذف</button></td></tr>`).join('') || '<tr><td colspan="5">حسابی ثبت نشده است.</td></tr>'}
   </table></div>`;
 }
 
@@ -375,7 +377,6 @@ function settings() {
   const dropVal = s.dropPct == null ? 30 : s.dropPct;
   const qList = DB.get().quarantine || [];
   return `<div class="card"><b>تنظیمات عمومی</b><form class="f" data-submit="save-set" data-preserve="settingsForm">
-    <label>نام نرم‌افزار<input name="name" value="${esc(s.name)}" maxlength="80" required></label>
     <label>واحد پول<select name="unit"><option ${s.unit === 'تومان' ? 'selected' : ''}>تومان</option><option ${s.unit === 'ریال' ? 'selected' : ''}>ریال</option></select></label>
     <label>روزهای هشدار سررسید (۰ تا ۳۶۵۰)<input name="alertDays" value="${alertVal}" inputmode="numeric"></label>
     <label>هشدار افت سرمایه نقد (۰ تا ۱۰۰ درصد)<input name="dropPct" value="${dropVal}" inputmode="numeric"></label>
@@ -389,11 +390,11 @@ function settings() {
   </div>
   ${catCard()}
   <div class="card"><b>پشتیبان‌گیری و بازیابی</b>
-    <div class="mt-8 flex-row">
-      <button type="button" data-action="export-json">پشتیبان JSON</button>
-      <button type="button" data-action="export-json-enc">پشتیبان رمزگذاری‌شده (AES-GCM)</button>
-      <button type="button" data-action="export-csv">خروجی CSV</button>
-      <label class="card file-btn inline-block">بازیابی فایل: <input type="file" accept=".json,application/json" data-change="restore-file"></label>
+    <div class="backup-grid mt-8">
+      <button type="button" class="bk-btn" data-action="export-json">پشتیبان JSON</button>
+      <button type="button" class="bk-btn" data-action="export-json-enc">پشتیبان رمزگذاری‌شده</button>
+      <button type="button" class="bk-btn" data-action="export-csv">خروجی CSV</button>
+      <label class="bk-btn bk-file">بازیابی از فایل<input type="file" accept=".json,application/json" data-change="restore-file"></label>
     </div>
     <p class="info-note">حداکثر حجم فایل ورودی: ۱۰ مگابایت. پیش از بازیابی، نسخه پشتیبان خودکار درون localStorage ذخیره می‌شود.</p>
   </div>
@@ -412,10 +413,13 @@ function settings() {
   <div class="card">
     <button type="button" class="d" data-action="wipe">پاک‌سازی کامل</button>
   </div>
-  <div class="card"><b>آخرین فعالیت‌ها (Audit)</b>
-    <div class="tw"><table><tr><th>تاریخ</th><th>عملیات</th><th>جزئیات</th></tr>
-    ${(DB.get().audit || []).slice(-15).reverse().map(a => `<tr><td data-latin>${esc(String(a.at || '').slice(0, 19).replace('T', ' '))}</td><td data-latin>${esc(a.action)}</td><td>${esc(a.detail)}</td></tr>`).join('') || '<tr><td colspan="3">موردی نیست</td></tr>'}
-    </table></div></div>`;
+  ${(() => {
+    const logs = (DB.get().audit || []).slice(-30).reverse();
+    return `<div class="card"><details class="txf"><summary class="txf-toggle">آخرین فعالیت‌ها (${logs.length})</summary>
+    <div class="tw mt-8"><table><tr><th>تاریخ</th><th>عملیات</th><th>جزئیات</th></tr>
+    ${logs.map(a => `<tr><td data-latin>${esc(String(a.at || '').slice(0, 19).replace('T', ' '))}</td><td data-latin>${esc(a.action)}</td><td>${esc(a.detail)}</td></tr>`).join('') || '<tr><td colspan="3">موردی نیست</td></tr>'}
+    </table></div></details></div>`;
+  })()}`;
 }
 
 /* ===== صفحه اقساط ===== */
@@ -449,7 +453,7 @@ function instPage() {
     const x = Inst.sumC(c), open = openC === c.id;
     const st = Inst.contractStatus(c);
     const hasActivePrepay = c.prepayRegistered !== false && DB.get().transactions.some(t => t.prepayOf === c.id && !t.voidedAt);
-    return `<div class="card"><b>${esc(c.title)}</b> ${c.demo ? '<span class="tag">DEMO</span>' : ''} <small>${esc(c.party)} | ${c.direction === 'receive' ? 'دریافتی' : 'پرداختی'} | ${Inst.CONTRACT_STATUS_LABEL[st] || st}</small>
+    return `<div class="card"><b>${esc(c.title)}</b> <small>${esc(c.party)} | ${c.direction === 'receive' ? 'دریافتی' : 'پرداختی'} | ${Inst.CONTRACT_STATUS_LABEL[st] || st}</small>
       ${c.profit ? `<div>سود قرارداد: ${money(c.profit)} | تحقق‌یافته: ${money(Inst.realized(c))}</div>` : ''}
       <div>پرداخت‌شده: ${money(x.paid)} (${x.paidCount} قسط) | مانده: <b class="${x.remaining ? 'neg' : 'pos'}">${money(x.remaining)}</b> (${x.remCount} قسط)</div>
       <div class="mt-6">
@@ -489,7 +493,7 @@ function debtAlert() {
 }
 function debtsPage() {
   const nq = Calc.normText(q);
-  const tbl = k => `<div class="card tw"><b>${k === 'recv' ? 'مطالبات' : 'بدهی‌ها'}</b><table><tr><th>طرف حساب</th><th>کل</th><th>${k === 'recv' ? 'دریافت‌شده' : 'پرداخت‌شده'}</th><th>مانده</th><th>سررسید</th><th>وضعیت</th><th></th></tr>${Debts.all(k).filter(d => !nq || Calc.normText(d.party).includes(nq)).map(d => `<tr><td>${esc(d.party)} ${d.demo ? '<span class="tag">DEMO</span>' : ''}</td><td>${money(d.total)}</td><td>${money(Debts.paid(d))}</td><td>${money(Debts.rem(d))}</td><td>${d.due ? Calc.isoToJ(d.due) : '—'}</td><td>${UI.statusChip(Debts.status(d))}</td><td><button type="button" data-action="edit-debt" data-id="${d.id}">ویرایش</button> <button type="button" data-action="pay-debt" data-id="${d.id}">${k === 'recv' ? 'ثبت وصول' : 'ثبت پرداخت'}</button> <button type="button" class="d" data-action="del-debt" data-id="${d.id}">حذف</button></td></tr>${(d.payments || []).map(p => `<tr><td colspan="6">پرداخت ${Calc.isoToJ(p.date)} — ${money(p.amount)} ${p.voidedAt ? '<span class="tag">ابطال‌شده</span>' : ''}</td><td>${!p.voidedAt ? `<button type="button" class="d" data-action="void-debt-pay" data-id="${d.id}" data-pid="${p.id}">ابطال پرداخت</button>` : ''}</td></tr>`).join('')}`).join('')}</table></div>`;
+  const tbl = k => `<div class="card tw"><b>${k === 'recv' ? 'مطالبات' : 'بدهی‌ها'}</b><table><tr><th>طرف حساب</th><th>کل</th><th>${k === 'recv' ? 'دریافت‌شده' : 'پرداخت‌شده'}</th><th>مانده</th><th>سررسید</th><th>وضعیت</th><th></th></tr>${Debts.all(k).filter(d => !nq || Calc.normText(d.party).includes(nq)).map(d => `<tr><td>${esc(d.party)}</td><td>${money(d.total)}</td><td>${money(Debts.paid(d))}</td><td>${money(Debts.rem(d))}</td><td>${d.due ? Calc.isoToJ(d.due) : '—'}</td><td>${UI.statusChip(Debts.status(d))}</td><td><button type="button" data-action="edit-debt" data-id="${d.id}">ویرایش</button> <button type="button" data-action="pay-debt" data-id="${d.id}">${k === 'recv' ? 'ثبت وصول' : 'ثبت پرداخت'}</button> <button type="button" class="d" data-action="del-debt" data-id="${d.id}">حذف</button></td></tr>${(d.payments || []).map(p => `<tr><td colspan="6">پرداخت ${Calc.isoToJ(p.date)} — ${money(p.amount)} ${p.voidedAt ? '<span class="tag">ابطال‌شده</span>' : ''}</td><td>${!p.voidedAt ? `<button type="button" class="d" data-action="void-debt-pay" data-id="${d.id}" data-pid="${p.id}">ابطال پرداخت</button>` : ''}</td></tr>`).join('')}`).join('')}</table></div>`;
   return `<div class="card"><form class="f" data-submit="add-debt" data-preserve="debtForm">
     <label>نوع<select name="kind"><option value="recv">مطالبه (باید دریافت کنم)</option><option value="pay">بدهی (باید بپردازم)</option></select></label>
     <label>نام طرف حساب<input name="party" maxlength="120" required></label>
@@ -673,13 +677,9 @@ function quickMenu() {
   if (first) first.focus();
 }
 function quickDo(k) {
-  if (k === 'tx') { EDIT = null; return go('transactions'); }
-  if (k === 'contract') return go('installments');
-  if (k === 'backup') return Backup.exportJSON();
   if (k === 'income' || k === 'expense') return quickTx(k);
   if (k === 'transfer') return quickTransfer();
   if (k === 'debt') return quickDebt();
-  if (k === 'plan') return quickPlan();
 }
 function needAcc() { if (Accounts.active().length) return false; toast('ابتدا یک حساب فعال بسازید'); go('accounts'); return true; }
 async function quickTx(type) {
@@ -914,12 +914,10 @@ const SUBMITS = {
   'add-acc': f => safe(async () => { const v = fd(f); await Accounts.add(v.name, v.type, Calc.parseMoney(v.opening)); toast('حساب افزوده شد'); render(); }),
   'save-set': f => safe(async () => {
     const v = fd(f);
-    const name = (v.name || '').trim();
-    if (!name) throw new Error('نام نرم‌افزار نمی‌تواند خالی باشد');
     const ad = Calc.parseMoney(v.alertDays), dp = Calc.parseMoney(v.dropPct);
     // P2-9: بازه‌های همساز با DB.validate
     if (!(ad >= 0 && ad <= 3650) || !(dp >= 0 && dp <= 100)) throw new Error('مقادیر هشدار نامعتبر است (روز: ۰ تا ۳۶۵۰، درصد: ۰ تا ۱۰۰)');
-    await DB.commitWithLock(s => Object.assign(s.settings, { name, unit: v.unit, alertDays: ad, dropPct: dp, allowOverdraft: v.allowOverdraft === 'true' }));
+    await DB.commitWithLock(s => Object.assign(s.settings, { name: APP_NAME, unit: v.unit, alertDays: ad, dropPct: dp, allowOverdraft: v.allowOverdraft === 'true' }));
     render(); toast('ذخیره شد');
   }),
   'add-contract': f => safe(async () => {
@@ -942,18 +940,26 @@ const SUBMITS = {
     await Debts.add(v.kind, v.party, Calc.parseMoney(v.total), due, v.notes, cashOpts);
     toast('ثبت شد'); render();
   }),
-  'apply-tx-filter': f => {
+  'apply-tx-filter': f => safe(() => {
     const v = fd(f);
-    TXF = {
-      type: v.type || '',
-      minAmt: (v.minAmt || '').trim(),
-      maxAmt: (v.maxAmt || '').trim(),
-      from: (v.from || '').trim(),
-      to: (v.to || '').trim()
-    };
+    const minAmt = (v.minAmt || '').trim();
+    const maxAmt = (v.maxAmt || '').trim();
+    const from = (v.from || '').trim();
+    const to = (v.to || '').trim();
+    const minN = minAmt ? Calc.parseMoney(minAmt) : NaN;
+    const maxN = maxAmt ? Calc.parseMoney(maxAmt) : NaN;
+    if (minAmt && !Number.isSafeInteger(minN)) throw new Error('حداقل مبلغ نامعتبر است');
+    if (maxAmt && !Number.isSafeInteger(maxN)) throw new Error('حداکثر مبلغ نامعتبر است');
+    if (Number.isSafeInteger(minN) && Number.isSafeInteger(maxN) && minN > maxN) throw new Error('حداقل مبلغ نمی‌تواند بیشتر از حداکثر مبلغ باشد');
+    const fromIso = from ? Calc.jToIso(from) : '';
+    const toIso = to ? Calc.jToIso(to) : '';
+    if (from && (!fromIso || !Calc.isValidIso(fromIso))) throw new Error('تاریخ شروع فیلتر نامعتبر است (نمونه: 1405/01/01)');
+    if (to && (!toIso || !Calc.isValidIso(toIso))) throw new Error('تاریخ پایان فیلتر نامعتبر است (نمونه: 1405/12/29)');
+    if (fromIso && toIso && fromIso > toIso) throw new Error('تاریخ شروع نمی‌تواند بعد از تاریخ پایان باشد');
+    TXF = { type: v.type || '', minAmt, maxAmt, from, to };
     TXPAGE = 0;
     render();
-  },
+  }),
   'apply-report': f => { RF = fd(f); render(); },
   'add-plan': f => safe(async () => { const v = fd(f); await Cal.addPlanned(v.kind, v.title, Calc.parseMoney(v.amount), Calc.jToIso(v.date)); render(); }),
   'add-cat': f => safe(async () => { await Cats.add(f.dataset.kind, fd(f).n); render(); }),
@@ -1009,6 +1015,7 @@ function restoreForms(snap) {
 }
 
 function render(opts = {}) {
+  applyTheme(getTheme());
   if (getPinRecord() && !pinUnlocked) {
     const v = $('#view');
     if (v) v.innerHTML = '<div class="card"><div class="empty">برنامه قفل است. برای مشاهده اطلاعات، پین خود را وارد کنید.</div></div>';
@@ -1134,6 +1141,7 @@ window.addEventListener('unhandledrejection', e => {
 });
 
 render();
+applyTheme(getTheme());
 if (getPinRecord() && !pinUnlocked) showLockScreen();
 
 try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch (_) {}
