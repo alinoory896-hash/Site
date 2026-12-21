@@ -1,4 +1,4 @@
-/* تست‌های ویژگی‌های نسخه v19: بودجه ماهانه، تراکنش دوره‌ای، اهداف پس‌انداز، یادآوری بدهی و بهبودهای فیلتر/نمودار */
+/* تست‌های ویژگی‌های نسخه v20: بودجه ماهانه، تراکنش دوره‌ای، اهداف پس‌انداز، یادآوری بدهی و بهبودهای فیلتر/نمودار */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -147,9 +147,9 @@ test('P8-6: فیلتر حساب، مرتب‌سازی، انتخابگر شمس�
   assert.match(appSrc, /<title>هزینه \$\{esc\(x\.k\)\}: \$\{Calc\.fmt\(x\.e\)\}<\/title>/);
 });
 
-test('P8-7: نسخه sw.js برابر v19 است و CSS جدید اضافه شده', () => {
-  assert.match(swSrc, /Service Worker نسخه‌دار v19/);
-  assert.match(swSrc, /CACHE_PREFIX \+ 'v19'/);
+test('P8-7: نسخه sw.js برابر v20 است و CSS جدید اضافه شده', () => {
+  assert.match(swSrc, /Service Worker نسخه‌دار v20/);
+  assert.match(swSrc, /CACHE_PREFIX \+ 'v20'/);
   assert.match(cssSrc, /\.budget-progress/);
   assert.match(cssSrc, /\.goal-item/);
   assert.match(cssSrc, /\.rec-item/);
@@ -197,6 +197,27 @@ test('P8-11: حذف حساب متصل به تراکنش دوره‌ای و نق�
   });
   assert.throws(() => sAcc.remove(id), /تراکنش دوره‌ای/);
   assert.throws(() => sDB.commitWithLock(s => { s.accounts = []; }), /ثبات ارجاعی/);
+});
+
+test('P8-12: UI.ask اعتبارسنجی درون‌فرمی دارد و تا پر شدن فیلد الزامی مودال را نمی‌بندد', () => {
+  const uiSrc = read('js/ui.js');
+  assert.match(uiSrc, /class="ask-error"/);
+  assert.match(uiSrc, /return showErr\(el,/);
+  assert.match(uiSrc, /novalidate/);
+  assert.match(cssSrc, /\.ask-error\{/);
+  assert.match(appSrc, /name: 'category'[^}]*optional: true/);
+  assert.match(appSrc, /name: 'cashAccountId'[^}]*optional: true/);
+  assert.match(appSrc, /allowZero: true/);
+});
+
+test('P8-13: افزودن/برداشت پس‌انداز به حساب متصل است، goalOf دارد و در تراکنش‌ها قفل می‌شود', () => {
+  const txSrc = read('js/transactions.js');
+  assert.match(appSrc, /data-action="withdraw-goal"/);
+  assert.match(appSrc, /'withdraw-goal':/);
+  assert.match(appSrc, /goalOf: target\.id/);
+  assert.match(appSrc, /type: 'withdraw', title: 'افزودن به پس‌انداز: '/);
+  assert.match(appSrc, /type: 'deposit', title: 'برداشت از پس‌انداز: '/);
+  assert.match(txSrc, /!t\.goalOf/);
 });
 
 console.log(`\nنتیجه: ${pass} موفق، ${fail} ناموفق`);
