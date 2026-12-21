@@ -82,10 +82,10 @@ async function test(name, fn) {
     assert.doesNotMatch(css, /\.privacy-on table th\{/);
   });
 
-  await test('P7-5: کامنت و نسخه کش sw.js هر دو v20 هستند', () => {
+  await test('P7-5: کامنت و نسخه کش sw.js هر دو v21 هستند', () => {
     const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
-    assert.match(sw, /Service Worker نسخه‌دار v20/);
-    assert.match(sw, /CACHE_PREFIX \+ 'v20'/);
+    assert.match(sw, /Service Worker نسخه‌دار v21/);
+    assert.match(sw, /CACHE_PREFIX \+ 'v21'/);
   });
 
   console.log(`\nنتیجه P7: ${pass} موفق، ${fail} ناموفق`);

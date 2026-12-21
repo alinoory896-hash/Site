@@ -1,4 +1,4 @@
-/* تست‌های ویژگی‌های نسخه v20: بودجه ماهانه، تراکنش دوره‌ای، اهداف پس‌انداز، یادآوری بدهی و بهبودهای فیلتر/نمودار */
+/* تست‌های ویژگی‌های نسخه v21: بودجه ماهانه، تراکنش دوره‌ای، اهداف پس‌انداز، یادآوری بدهی و بهبودهای فیلتر/نمودار */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -147,9 +147,9 @@ test('P8-6: فیلتر حساب، مرتب‌سازی، انتخابگر شمس�
   assert.match(appSrc, /<title>هزینه \$\{esc\(x\.k\)\}: \$\{Calc\.fmt\(x\.e\)\}<\/title>/);
 });
 
-test('P8-7: نسخه sw.js برابر v20 است و CSS جدید اضافه شده', () => {
-  assert.match(swSrc, /Service Worker نسخه‌دار v20/);
-  assert.match(swSrc, /CACHE_PREFIX \+ 'v20'/);
+test('P8-7: نسخه sw.js برابر v21 است و CSS جدید اضافه شده', () => {
+  assert.match(swSrc, /Service Worker نسخه‌دار v21/);
+  assert.match(swSrc, /CACHE_PREFIX \+ 'v21'/);
   assert.match(cssSrc, /\.budget-progress/);
   assert.match(cssSrc, /\.goal-item/);
   assert.match(cssSrc, /\.rec-item/);
@@ -218,6 +218,23 @@ test('P8-13: افزودن/برداشت پس‌انداز به حساب متصل 
   assert.match(appSrc, /type: 'withdraw', title: 'افزودن به پس‌انداز: '/);
   assert.match(appSrc, /type: 'deposit', title: 'برداشت از پس‌انداز: '/);
   assert.match(txSrc, /!t\.goalOf/);
+});
+
+test('P8-14: همه فراخوانی‌های Accounts.assertActive دو آرگومان (s, accountId) دارند و دکمه‌های پس‌انداز فشرده و هم‌اندازه‌اند', () => {
+  const calls = appSrc.match(/Accounts\.assertActive\([^)]*\)/g) || [];
+  assert.ok(calls.length >= 3, 'باید حداقل ۳ فراخوانی assertActive در app.js باشد');
+  for (const c of calls) {
+    assert.ok(c.includes(','), 'فراخوانی تک‌آرگومانی assertActive یافت شد: ' + c);
+  }
+  const sctx = makeSandbox();
+  vm.runInContext(read('js/accounts.js'), sctx, { filename: 'js/accounts.js' });
+  const sDB = vm.runInContext('DB', sctx);
+  const sAcc = vm.runInContext('Accounts', sctx);
+  const accId = sDB.uid();
+  sDB.commitWithLock(s => { s.accounts.push({ id: accId, name: 'کارت تست', type: 'bank', opening: 100000, archived: false }); });
+  assert.strictEqual(sAcc.assertActive(sDB.get(), accId).id, accId);
+  assert.throws(() => sAcc.assertActive(accId), /حساب انتخاب نشده است/);
+  assert.match(cssSrc, /\.goal-actions button\.p\{padding:6px 11px/);
 });
 
 console.log(`\nنتیجه: ${pass} موفق، ${fail} ناموفق`);
