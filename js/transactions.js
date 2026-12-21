@@ -3,8 +3,8 @@ const Tx = (() => {
   const LABEL = { deposit: 'واریز', withdraw: 'برداشت', transfer: 'انتقال', income: 'درآمد', expense: 'هزینه', installment_in: 'دریافت قسط', installment_out: 'پرداخت قسط', capital_in: 'ورود سرمایه', capital_out: 'خروج سرمایه', recv_in: 'وصول مطالبه', pay_out: 'پرداخت بدهی' };
   const BASIC = ['deposit', 'withdraw', 'transfer', 'income', 'expense'];
   const LINKED = ['installment_in', 'installment_out', 'recv_in', 'pay_out'];
-  const editable = t => BASIC.includes(t.type) && !t.voidedAt && !t.debtOf && !t.prepayOf;
-  const canVoid = t => !!t && !t.voidedAt && !LINKED.includes(t.type) && !t.debtOf && !t.prepayOf;
+  const editable = t => BASIC.includes(t.type) && !t.voidedAt && !t.debtOf && !t.prepayOf && !t.goalOf;
+  const canVoid = t => !!t && !t.voidedAt && !LINKED.includes(t.type) && !t.debtOf && !t.prepayOf && !t.goalOf;
 
   function check(s, t, selfId) {
     if (!BASIC.includes(t.type)) throw new Error('نوع تراکنش نامعتبر است');

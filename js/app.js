@@ -329,7 +329,8 @@ function goalsCard() {
         <progress class="budget-progress" value="${pct}" max="100" aria-label="پیشرفت هدف ${esc(g.title)}"></progress>
         <div class="goal-meta"><span>${money(g.saved)} از ${money(g.target)}</span><span>مانده: ${money(rem)}</span></div>
         <div class="goal-actions">
-          <button type="button" data-action="topup-goal" data-id="${g.id}">افزودن پس‌انداز</button>
+          <button type="button" class="p" data-action="topup-goal" data-id="${g.id}">افزودن پس‌انداز</button>
+          <button type="button" data-action="withdraw-goal" data-id="${g.id}"${g.saved > 0 ? '' : ' disabled'}>برداشت از پس‌انداز</button>
           <button type="button" class="d" data-action="del-goal" data-id="${g.id}">حذف</button>
         </div>
       </div>`;
@@ -831,7 +832,7 @@ function quickDo(k) {
 function needAcc() { if (Accounts.active().length) return false; toast('ابتدا یک حساب فعال بسازید'); go('accounts'); return true; }
 async function quickTx(type) {
   if (needAcc()) return;
-  const r = await UI.ask(type === 'income' ? 'ثبت درآمد جدید' : 'ثبت هزینه جدید', [{ name: 'title', label: 'عنوان' }, { name: 'amount', label: 'مبلغ', kind: 'money' }, { name: 'date', label: 'تاریخ', kind: 'date', value: jNow() }, { name: 'accountId', label: 'حساب', kind: 'select', options: accList() }, { name: 'category', label: 'دسته‌بندی', kind: 'select', options: [['', 'بدون دسته']].concat(Cats.get(type).map(c => [c, c])) }]);
+  const r = await UI.ask(type === 'income' ? 'ثبت درآمد جدید' : 'ثبت هزینه جدید', [{ name: 'title', label: 'عنوان' }, { name: 'amount', label: 'مبلغ', kind: 'money' }, { name: 'date', label: 'تاریخ', kind: 'date', value: jNow() }, { name: 'accountId', label: 'حساب', kind: 'select', options: accList() }, { name: 'category', label: 'دسته‌بندی', kind: 'select', optional: true, options: [['', 'بدون دسته']].concat(Cats.get(type).map(c => [c, c])) }]);
   if (r) safe(async () => { await Tx.add({ type, title: r.title.trim(), amount: Calc.parseMoney(r.amount), date: Calc.jToIso(r.date), accountId: r.accountId, toAccountId: '', category: r.category, ref: '' }); toast('ثبت شد'); render(); });
 }
 async function quickTransfer() {
@@ -841,7 +842,7 @@ async function quickTransfer() {
 }
 async function quickDebt() {
   const opts = [['', '— نقد تغییر نکند —']].concat(accList());
-  const r = await UI.ask('مطالبه یا بدهی جدید', [{ name: 'kind', label: 'نوع', kind: 'select', options: [['recv', 'مطالبه (باید دریافت کنم)'], ['pay', 'بدهی (باید بپردازم)']] }, { name: 'party', label: 'نام طرف حساب' }, { name: 'total', label: 'مبلغ کل', kind: 'money' }, { name: 'due', label: 'سررسید (اختیاری)', kind: 'date', optional: true }, { name: 'cashAccountId', label: 'حرکت نقدی همزمان', kind: 'select', options: opts }]);
+  const r = await UI.ask('مطالبه یا بدهی جدید', [{ name: 'kind', label: 'نوع', kind: 'select', options: [['recv', 'مطالبه (باید دریافت کنم)'], ['pay', 'بدهی (باید بپردازم)']] }, { name: 'party', label: 'نام طرف حساب' }, { name: 'total', label: 'مبلغ کل', kind: 'money' }, { name: 'due', label: 'سررسید (اختیاری)', kind: 'date', optional: true }, { name: 'cashAccountId', label: 'حرکت نقدی همزمان', kind: 'select', optional: true, options: opts }]);
   if (r) safe(async () => {
     let due = '';
     if (r.due.trim()) { due = Calc.jToIso(r.due); if (!due) throw new Error('تاریخ نامعتبر است'); }
@@ -928,7 +929,7 @@ const ACTIONS = {
     if (r) { const p = pctx(); await Inst.pay(el.dataset.id, Calc.parseMoney(r.a), p.acc, p.date); render(); }
   }),
   'settle-c': el => safe(async () => {
-    const r = await UI.ask('تسویه زودتر از موعد', [{ name: 'a', label: 'مبلغ تخفیف تسویه', kind: 'money', value: '0' }]);
+    const r = await UI.ask('تسویه زودتر از موعد', [{ name: 'a', label: 'مبلغ تخفیف تسویه', kind: 'money', value: '0', allowZero: true }]);
     if (r) { const p = pctx(); await Inst.settle(el.dataset.id, Calc.parseMoney(r.a || '0'), p.acc, p.date); render(); }
   }),
   'pay-inst': el => safe(async () => {
@@ -952,7 +953,7 @@ const ACTIONS = {
   'canc-inst': el => UI.confirm('لغو قسط', 'این قسط لغو شود؟', 'لغو', true).then(ok => ok && safe(async () => { await Inst.cancelInst(el.dataset.id, Number(el.dataset.n)); toast('لغو شد'); render(); })),
   'void-inst-pay': el => safe(async () => {
     if (!(await UI.confirm('ابطال پرداخت', 'این پرداخت ابطال شود؟ موجودی حساب برمی‌گردد.', 'ابطال', true))) return;
-    const r = await UI.ask('دلیل ابطال', [{ name: 'reason', label: 'دلیل (اختیاری)', value: 'ابطال توسط کاربر' }]);
+    const r = await UI.ask('دلیل ابطال', [{ name: 'reason', label: 'دلیل (اختیاری)', optional: true, value: 'ابطال توسط کاربر' }]);
     if (r === null) return;
     await Inst.voidPay(el.dataset.id, Number(el.dataset.n), el.dataset.pid, (r.reason || '').trim() || 'ابطال توسط کاربر');
     toast('پرداخت ابطال شد'); render();
@@ -1014,19 +1015,72 @@ const ACTIONS = {
     toast('حذف شد'); render();
   })),
   'topup-goal': el => safe(async () => {
+    if (needAcc()) return;
     const g = (DB.get().goals || []).find(x => x.id === el.dataset.id); if (!g) return;
-    const r = await UI.ask('افزودن پس‌انداز', [{ name: 'amount', label: 'مبلغ اضافه‌شونده به «' + g.title + '»', kind: 'money' }]);
+    const r = await UI.ask('افزودن پس‌انداز', [
+      { name: 'amount', label: 'مبلغ اضافه‌شونده به «' + g.title + '»', kind: 'money' },
+      { name: 'accountId', label: 'برداشت از کارت / حساب', kind: 'select', options: accList() },
+      { name: 'date', label: 'تاریخ', kind: 'date', value: jNow() }
+    ]);
     if (!r) return;
     const add = Calc.parseMoney(r.amount);
+    const iso = Calc.jToIso(r.date);
     if (!Number.isSafeInteger(add) || add <= 0) throw new Error('مبلغ باید عدد صحیح مثبت باشد');
+    if (!iso || !Calc.isValidIso(iso)) throw new Error('تاریخ نامعتبر است');
+    Accounts.assertActive(r.accountId);
     await DB.commitWithLock(s => {
       const target = (s.goals || []).find(x => x.id === g.id);
       if (!target) throw new Error('هدف یافت نشد');
+      const acc = (s.accounts || []).find(a => a.id === r.accountId && !a.archived);
+      if (!acc) throw new Error('حساب انتخاب‌شده فعال نیست');
       const next = target.saved + add;
       if (!Number.isSafeInteger(next)) throw new Error('مجموع از سقف مجاز بیشتر است');
+      const seq = DB.nextSeq ? DB.nextSeq(s) : (s.seq = (s.seq || 0) + 1);
+      s.transactions.push({
+        id: DB.uid(), type: 'withdraw', title: 'افزودن به پس‌انداز: ' + target.title,
+        amount: add, date: iso, accountId: r.accountId, toAccountId: '',
+        category: 'پس‌انداز', ref: '', goalOf: target.id, seq, createdAt: new Date().toISOString()
+      });
       target.saved = next;
+      s.audit = s.audit || [];
+      s.audit.push({ id: DB.uid(), at: new Date().toISOString(), action: 'goal_topup', detail: target.title + ' +' + add });
+      if (s.audit.length > 500) s.audit = s.audit.slice(-500);
     });
-    toast('پس‌انداز به‌روز شد'); render();
+    toast('مبلغ از حساب کم و به پس‌انداز اضافه شد'); render();
+  }),
+  'withdraw-goal': el => safe(async () => {
+    if (needAcc()) return;
+    const g = (DB.get().goals || []).find(x => x.id === el.dataset.id); if (!g) return;
+    if (!g.saved || g.saved <= 0) { toast('موجودی این هدف پس‌انداز صفر است'); return; }
+    const r = await UI.ask('برداشت از پس‌انداز', [
+      { name: 'amount', label: 'مبلغ برداشت از «' + g.title + '»', kind: 'money' },
+      { name: 'accountId', label: 'واریز به کارت / حساب', kind: 'select', options: accList() },
+      { name: 'date', label: 'تاریخ', kind: 'date', value: jNow() }
+    ]);
+    if (!r) return;
+    const amt = Calc.parseMoney(r.amount);
+    const iso = Calc.jToIso(r.date);
+    if (!Number.isSafeInteger(amt) || amt <= 0) throw new Error('مبلغ باید عدد صحیح مثبت باشد');
+    if (!iso || !Calc.isValidIso(iso)) throw new Error('تاریخ نامعتبر است');
+    Accounts.assertActive(r.accountId);
+    await DB.commitWithLock(s => {
+      const target = (s.goals || []).find(x => x.id === g.id);
+      if (!target) throw new Error('هدف یافت نشد');
+      const acc = (s.accounts || []).find(a => a.id === r.accountId && !a.archived);
+      if (!acc) throw new Error('حساب انتخاب‌شده فعال نیست');
+      if (amt > target.saved) throw new Error('مبلغ برداشت نمی‌تواند بیشتر از موجودی فعلی پس‌انداز باشد');
+      const seq = DB.nextSeq ? DB.nextSeq(s) : (s.seq = (s.seq || 0) + 1);
+      s.transactions.push({
+        id: DB.uid(), type: 'deposit', title: 'برداشت از پس‌انداز: ' + target.title,
+        amount: amt, date: iso, accountId: r.accountId, toAccountId: '',
+        category: 'پس‌انداز', ref: '', goalOf: target.id, seq, createdAt: new Date().toISOString()
+      });
+      target.saved -= amt;
+      s.audit = s.audit || [];
+      s.audit.push({ id: DB.uid(), at: new Date().toISOString(), action: 'goal_withdraw', detail: target.title + ' -' + amt });
+      if (s.audit.length > 500) s.audit = s.audit.slice(-500);
+    });
+    toast('مبلغ از پس‌انداز کم و به حساب اضافه شد'); render();
   }),
   'del-goal': el => UI.confirm('حذف هدف', 'این هدف پس‌انداز حذف شود؟', 'حذف', true).then(ok => ok && safe(async () => {
     await DB.commitWithLock(s => { s.goals = (s.goals || []).filter(x => x.id !== el.dataset.id); });
@@ -1034,7 +1088,7 @@ const ACTIONS = {
   })),
   'void-debt-pay': el => safe(async () => {
     if (!(await UI.confirm('ابطال پرداخت', 'این پرداخت ابطال شود و موجودی حساب بازگردد؟', 'ابطال', true))) return;
-    const r = await UI.ask('دلیل ابطال', [{ name: 'reason', label: 'دلیل (اختیاری)', value: 'ابطال توسط کاربر' }]);
+    const r = await UI.ask('دلیل ابطال', [{ name: 'reason', label: 'دلیل (اختیاری)', optional: true, value: 'ابطال توسط کاربر' }]);
     if (r === null) return;
     await Debts.voidPay(el.dataset.id, el.dataset.pid, (r.reason || '').trim() || 'ابطال توسط کاربر');
     toast('پرداخت ابطال شد'); render();

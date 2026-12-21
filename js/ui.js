@@ -149,13 +149,46 @@ const UI = (() => {
       ov.setAttribute('aria-labelledby', 'ask-title');
       const prevFocus = document.activeElement;
       const closeAsk = () => { ov.remove(); unlockScroll(); if (prevFocus && prevFocus.focus) try { prevFocus.focus(); } catch (_) {} };
-      ov.innerHTML = `<form class="pk" role="document"><div class="grab"></div><b id="ask-title">${e(title)}</b>${fields.map(fl => `<label>${e(fl.label)}${fl.kind === 'select' ? `<select name="${fl.name}" aria-label="${e(fl.label)}">${fl.options.map(o => `<option value="${e(o[0])}">${e(o[1])}</option>`).join('')}</select>` : `<input name="${fl.name}" ${fl.kind === 'password' ? 'type="password"' : ''} data-kind="${fl.kind || 'text'}" ${fl.optional ? 'data-optional="1"' : ''} value="${e(fl.value || '')}" aria-label="${e(fl.label)}">`}</label>`).join('')}<div class="modal-actions"><button type="submit" class="p flex-1">تأیید</button><button type="button" data-x>انصراف</button></div></form>`;
+      ov.innerHTML = `<form class="pk" role="document" novalidate><div class="grab"></div><b id="ask-title">${e(title)}</b>${fields.map(fl => `<label>${e(fl.label)}${fl.kind === 'select' ? `<select name="${fl.name}" aria-label="${e(fl.label)}">${fl.options.map(o => `<option value="${e(o[0])}">${e(o[1])}</option>`).join('')}</select>` : `<input name="${fl.name}" ${fl.kind === 'password' ? 'type="password"' : ''} data-kind="${fl.kind || 'text'}" ${fl.optional ? 'data-optional="1"' : ''} value="${e(fl.value || '')}" aria-label="${e(fl.label)}">`}</label>`).join('')}<div class="ask-error" role="alert" hidden></div><div class="modal-actions"><button type="submit" class="p flex-1">تأیید</button><button type="button" data-x>انصراف</button></div></form>`;
       ov.addEventListener('keydown', ev => { if (ev.key === 'Escape') { ev.preventDefault(); closeAsk(); res(null); } });
       lockScroll(); document.body.appendChild(ov); trapFocus(ov); enhance(ov);
-      const f = ov.querySelector('form'), first = f.querySelector('input:not([data-date]),select');
+      const f = ov.querySelector('form'), errBox = f.querySelector('.ask-error'), first = f.querySelector('input:not([data-date]),select');
+      const clearErr = el => { if (el) el.removeAttribute('aria-invalid'); if (errBox) { errBox.hidden = true; errBox.textContent = ''; } };
+      f.addEventListener('input', ev => clearErr(ev.target));
+      f.addEventListener('change', ev => clearErr(ev.target));
+      const showErr = (el, msg) => {
+        if (errBox) { errBox.textContent = msg; errBox.hidden = false; }
+        if (el) { el.setAttribute('aria-invalid', 'true'); try { el.focus(); } catch (_) {} }
+      };
       if (first) first.focus();
       const done = v => { closeAsk(); res(v); };
-      f.onsubmit = ev => { ev.preventDefault(); done(Object.fromEntries(new FormData(f))); };
+      f.onsubmit = ev => {
+        ev.preventDefault();
+        const data = Object.fromEntries(new FormData(f));
+        for (const fl of fields) {
+          const el = f.elements[fl.name];
+          const raw = String(data[fl.name] == null ? '' : data[fl.name]).trim();
+          const isOpt = !!fl.optional;
+          if (fl.kind === 'select') {
+            if (!isOpt && !raw) return showErr(el, `لطفاً «${fl.label}» را انتخاب کنید.`);
+            continue;
+          }
+          if (!raw) {
+            if (isOpt) continue;
+            return showErr(el, `لطفاً «${fl.label}» را پر کنید.`);
+          }
+          if (fl.kind === 'money') {
+            const n = Calc.parseMoney(raw);
+            if (!Number.isSafeInteger(n) || n < 0 || (!fl.allowZero && n <= 0)) {
+              return showErr(el, `مقدار «${fl.label}» باید عدد صحیح معتبر باشد.`);
+            }
+          } else if (fl.kind === 'date') {
+            const iso = Calc.jToIso(raw);
+            if (!iso || !Calc.isValidIso(iso)) return showErr(el, `تاریخ «${fl.label}» نامعتبر است.`);
+          }
+        }
+        done(data);
+      };
       ov.addEventListener('click', ev => { if (ev.target === ov || ev.target.dataset.x !== undefined) done(null); });
     });
   }
