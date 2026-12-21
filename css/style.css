@@ -240,3 +240,7 @@ body[data-scroll-lock]{overflow:hidden;touch-action:none}
 .rec-actions,.goal-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:4px}
 
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+
+/* ===== Inline Modal Validation Error (v20) ===== */
+.ask-error{margin-top:8px;padding:8px 12px;border-radius:10px;border:1px solid var(--bad);background:rgba(185,28,28,.08);color:var(--bad);font-size:13px;font-weight:600}
+.pk [aria-invalid="true"]{border-color:var(--bad)!important;outline-color:var(--bad)}
