@@ -32,6 +32,9 @@ const DB = (() => {
     assets: [],
     debts: [],
     planned: [],
+    budgets: {},
+    recurring: [],
+    goals: [],
     audit: [],
     quarantine: []
   });
@@ -205,6 +208,45 @@ const DB = (() => {
       if (!['income','expense'].includes(p.kind) || !Number.isSafeInteger(p.amount) || p.amount <= 0 || !validIso(p.date) || typeof p.done !== 'boolean') errs.push('ساختار برنامه مالی نامعتبر است');
     }
     if (obj.settings.categories != null && (!obj.settings.categories || typeof obj.settings.categories !== 'object' || Array.isArray(obj.settings.categories) || Object.entries(obj.settings.categories).some(([k,v]) => !['income','expense'].includes(k) || !Array.isArray(v) || v.some(x => typeof x !== 'string')))) errs.push('ساختار دسته‌بندی‌ها نامعتبر است');
+    if (obj.budgets != null) {
+      if (!obj.budgets || typeof obj.budgets !== 'object' || Array.isArray(obj.budgets)) {
+        if (opts.strict) errs.push('ساختار بودجه‌ها نامعتبر است');
+        else obj.budgets = {};
+      } else {
+        const bannedKeys = new Set(['__proto__', 'constructor', 'prototype']);
+        for (const [k, v] of Object.entries(obj.budgets)) {
+          if (!k || typeof k !== 'string' || bannedKeys.has(k) || !Number.isSafeInteger(v) || v <= 0) {
+            errs.push('مبلغ یا کلید بودجه نامعتبر است: ' + k);
+            break;
+          }
+        }
+      }
+    }
+    if (obj.recurring != null) {
+      if (!Array.isArray(obj.recurring)) {
+        if (opts.strict) errs.push('recurring باید آرایه باشد');
+        else obj.recurring = [];
+      } else {
+        for (const r of obj.recurring) {
+          if (!r || typeof r !== 'object') { errs.push('تراکنش دوره‌ای نامعتبر است'); continue; }
+          registerId(r.id, 'تراکنش دوره‌ای');
+          if (!['income','expense'].includes(r.kind) || !['weekly','monthly'].includes(r.period) || !Number.isSafeInteger(r.amount) || r.amount <= 0 || !validIso(r.nextDate) || typeof r.title !== 'string' || !r.title.trim()) errs.push('ساختار تراکنش دوره‌ای نامعتبر است');
+          if (opts.strict && (!r.accountId || !accIds.has(r.accountId))) errs.push('حساب تراکنش دوره‌ای یافت نشد: ' + (r.accountId || ''));
+        }
+      }
+    }
+    if (obj.goals != null) {
+      if (!Array.isArray(obj.goals)) {
+        if (opts.strict) errs.push('goals باید آرایه باشد');
+        else obj.goals = [];
+      } else {
+        for (const g of obj.goals) {
+          if (!g || typeof g !== 'object') { errs.push('هدف پس‌انداز نامعتبر است'); continue; }
+          registerId(g.id, 'هدف پس‌انداز');
+          if (typeof g.title !== 'string' || !g.title.trim() || !Number.isSafeInteger(g.target) || g.target <= 0 || !Number.isSafeInteger(g.saved) || g.saved < 0) errs.push('ساختار هدف پس‌انداز نامعتبر است');
+        }
+      }
+    }
 
     for (const a of obj.assets || []) {
       if (!a || typeof a !== 'object') { errs.push('دارایی نامعتبر است'); continue; }
@@ -273,6 +315,16 @@ const DB = (() => {
     s.assets = Array.isArray(obj.assets) ? obj.assets : [];
     s.debts = Array.isArray(obj.debts) ? obj.debts : [];
     s.planned = Array.isArray(obj.planned) ? obj.planned : [];
+    const cleanBudgets = {};
+    const bannedBudgetKeys = new Set(['__proto__', 'constructor', 'prototype']);
+    if (obj.budgets && typeof obj.budgets === 'object' && !Array.isArray(obj.budgets)) {
+      for (const [k, v] of Object.entries(obj.budgets)) {
+        if (k && typeof k === 'string' && !bannedBudgetKeys.has(k) && Number.isSafeInteger(v) && v > 0) cleanBudgets[k] = v;
+      }
+    }
+    s.budgets = cleanBudgets;
+    s.recurring = Array.isArray(obj.recurring) ? obj.recurring : [];
+    s.goals = Array.isArray(obj.goals) ? obj.goals : [];
     s.audit = Array.isArray(obj.audit) ? obj.audit : [];
     s.quarantine = Array.isArray(obj.quarantine) ? obj.quarantine : [];
     s.version = SCHEMA_VERSION;
@@ -354,6 +406,30 @@ const DB = (() => {
       if (!['income','expense'].includes(x.kind) || !Number.isSafeInteger(x.amount) || x.amount <= 0 || !validIso(x.date) || typeof x.done !== 'boolean') return 'ساختار برنامه نامعتبر است';
       seen.add(x.id); return '';
     }, 'برنامه مالی');
+    take('recurring', (r, seen) => {
+      if (!r || typeof r !== 'object') return 'تراکنش دوره‌ای باید شیء باشد';
+      if (!idOk(r.id) || seen.has(r.id)) return 'شناسه تراکنش دوره‌ای نامعتبر یا تکراری است';
+      if (!['income','expense'].includes(r.kind) || !['weekly','monthly'].includes(r.period) || !Number.isSafeInteger(r.amount) || r.amount <= 0 || !validIso(r.nextDate) || typeof r.title !== 'string' || !r.title.trim()) return 'ساختار تراکنش دوره‌ای نامعتبر است';
+      if (!accountIds.has(r.accountId)) return 'حساب مرتبط با تراکنش دوره‌ای وجود ندارد';
+      seen.add(r.id); return '';
+    }, 'تراکنش دوره‌ای');
+    take('goals', (g, seen) => {
+      if (!g || typeof g !== 'object') return 'هدف پس‌انداز باید شیء باشد';
+      if (!idOk(g.id) || seen.has(g.id)) return 'شناسه هدف پس‌انداز نامعتبر یا تکراری است';
+      if (typeof g.title !== 'string' || !g.title.trim() || !Number.isSafeInteger(g.target) || g.target <= 0 || !Number.isSafeInteger(g.saved) || g.saved < 0) return 'ساختار هدف پس‌انداز نامعتبر است';
+      seen.add(g.id); return '';
+    }, 'هدف پس‌انداز');
+    if (out.budgets && typeof out.budgets === 'object' && !Array.isArray(out.budgets)) {
+      const banned = new Set(['__proto__', 'constructor', 'prototype']);
+      const clean = {};
+      for (const [k, v] of Object.entries(out.budgets)) {
+        if (k && typeof k === 'string' && !banned.has(k) && Number.isSafeInteger(v) && v > 0) clean[k] = v;
+        else out.quarantine.push({ collection: 'budgets', label: 'بودجه', reason: 'کلید یا مبلغ بودجه نامعتبر است', quarantinedAt: new Date().toISOString(), record: { category: k, limit: v } });
+      }
+      out.budgets = clean;
+    } else if (out.budgets != null) {
+      out.budgets = {};
+    }
     return out;
   }
 
@@ -412,6 +488,12 @@ const DB = (() => {
       }
       if (t.type === 'transfer' && (!t.toAccountId || t.toAccountId === t.accountId || !accIds.has(t.toAccountId))) {
         throw new Error('ثبات ارجاعی نقض شده: حساب مقصد انتقال ' + (t.title || t.id) + ' نامعتبر است.');
+      }
+    }
+    for (const r of (s.recurring || [])) {
+      if (!r || typeof r !== 'object') continue;
+      if (!accIds.has(r.accountId)) {
+        throw new Error('ثبات ارجاعی نقض شده: حساب تراکنش دوره‌ای ' + (r.title || r.id) + ' وجود ندارد.');
       }
     }
   }
@@ -726,6 +808,9 @@ const DB = (() => {
       assignSeq(out);
       out.version = 3;
     }
+    if (!out.budgets || typeof out.budgets !== 'object' || Array.isArray(out.budgets)) out.budgets = {};
+    if (!Array.isArray(out.recurring)) out.recurring = [];
+    if (!Array.isArray(out.goals)) out.goals = [];
     out.version = SCHEMA_VERSION;
     return out;
   }

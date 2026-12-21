@@ -98,10 +98,15 @@ const Accounts = (() => {
 
   /* P0-2: اگر هر تراکنشی (حتی ابطال‌شده) به حساب ارجاع دارد، حذف ممنوع است؛ بایگانی پیشنهاد می‌شود. */
   function remove(id) {
-    if (DB.get().transactions.some(t => t.accountId === id || t.toAccountId === id)) {
-      throw new Error('این حساب دارای سابقه تراکنش (فعال یا ابطال‌شده) است و برای حفظ ردپا قابل حذف نیست؛ به‌جای حذف، آن را بایگانی کنید.');
-    }
-    return DB.commitWithLock(s => { s.accounts = s.accounts.filter(a => a.id !== id); });
+    return DB.commitWithLock(s => {
+      if ((s.transactions || []).some(t => t.accountId === id || t.toAccountId === id)) {
+        throw new Error('این حساب دارای سابقه تراکنش (فعال یا ابطال‌شده) است و برای حفظ ردپا قابل حذف نیست؛ به‌جای حذف، آن را بایگانی کنید.');
+      }
+      if ((s.recurring || []).some(r => r && r.accountId === id)) {
+        throw new Error('این حساب به یک تراکنش دوره‌ای فعال متصل است؛ ابتدا تراکنش دوره‌ای را حذف یا حساب را بایگانی کنید.');
+      }
+      s.accounts = s.accounts.filter(a => a.id !== id);
+    });
   }
 
   const name = id => (DB.get().accounts.find(a => a.id === id) || {}).name || '—';

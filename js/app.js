@@ -23,7 +23,7 @@ const PAGES = {
 };
 
 let page = 'dashboard', q = '';
-let EDIT = null, TXPAGE = 0, TXPAGE_SIZE = 50, TXF = { type: '', minAmt: '', maxAmt: '', from: '', to: '' };
+let EDIT = null, TXPAGE = 0, TXPAGE_SIZE = 50, TXF = { type: '', accountId: '', sort: 'newest', minAmt: '', maxAmt: '', from: '', to: '' };
 let SHOW_ARCHIVED_ACC = false;
 let openC = null;
 let RF = { id: 'income', from: '', to: '', type: '', category: '', accountId: '', party: '', status: '' }, lastRes = null;
@@ -90,7 +90,7 @@ function showLockScreen() {
   ov.innerHTML = `<form class="pk" id="pinForm">
     <b id="pin-title">قفل برنامه</b>
     <p class="confirm-msg">برای باز کردن «مدیریت سرمایه» پین خود را وارد کنید.</p>
-    <label>رمز پین<input name="pin" type="password" inputmode="numeric" autocomplete="off" required></label>
+    <label>رمز پین<input name="pin" type="password" inputmode="text" autocomplete="off" required></label>
     <p class="pin-error" id="pinError" role="alert" aria-live="assertive"></p>
     <div class="modal-actions"><button type="submit" class="p flex-1">ورود</button></div>
     <p class="info-note">توجه: هش پین در همین مرورگر ذخیره می‌شود و جایگزین امنیت سیستم‌عامل نیست.</p>
@@ -212,6 +212,138 @@ function monthlyBarSvg(m) {
   return `<svg class="bar-svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="نمودار درآمد و هزینه ماهانه">${bars}</svg>`;
 }
 
+/* ===== بودجه ماهانه، تراکنش دوره‌ای، اهداف پس‌انداز و یادآوری بدهی (v17) ===== */
+function currentMonthKeyJ() {
+  const iso = Calc.todayIso();
+  const [jy, jm] = Calc.toJalali(+iso.slice(0, 4), +iso.slice(5, 7), +iso.slice(8, 10));
+  return `${jy}-${String(jm).padStart(2, '0')}`;
+}
+function budgetSummary() {
+  const st = DB.get();
+  const budgets = st.budgets && typeof st.budgets === 'object' ? st.budgets : {};
+  const keys = Object.keys(budgets).filter(k => Number.isSafeInteger(budgets[k]) && budgets[k] > 0);
+  if (!keys.length) return [];
+  const mk = currentMonthKeyJ();
+  const spent = {};
+  for (const t of (st.transactions || [])) {
+    if (!t || t.voidedAt || t.type !== 'expense' || !t.date) continue;
+    const [ty, tm] = Calc.toJalali(+t.date.slice(0, 4), +t.date.slice(5, 7), +t.date.slice(8, 10));
+    if (`${ty}-${String(tm).padStart(2, '0')}` !== mk) continue;
+    const cat = String(t.category || '').trim();
+    if (cat) spent[cat] = (spent[cat] || 0) + t.amount;
+  }
+  return keys.map(cat => {
+    const limit = budgets[cat];
+    const used = spent[cat] || 0;
+    const pct = Math.round((used / limit) * 100);
+    const level = pct >= 100 ? 'over' : pct >= 80 ? 'warn' : 'ok';
+    return { cat, limit, used, rem: limit - used, pct, level };
+  });
+}
+function budgetsDashboardCard() {
+  const items = budgetSummary();
+  if (!items.length) return '';
+  return `<div class="card"><b>بودجه ماهانه دسته‌ها</b><div class="budget-list">${items.map(b => {
+    const badge = b.level === 'over'
+      ? '<span class="st chip-bad">عبور از سقف</span>'
+      : b.level === 'warn'
+        ? '<span class="st chip-warn">هشدار ۸۰٪+</span>'
+        : '<span class="st chip-ok">در محدوده</span>';
+    const remTxt = b.rem >= 0 ? `مانده: ${money(b.rem)}` : `اضافه‌خرج: ${money(-b.rem)}`;
+    return `<div class="budget-item">
+      <div class="budget-head"><b>${esc(b.cat)}</b>${badge}</div>
+      <progress class="budget-progress ${b.level === 'ok' ? '' : b.level}" value="${Math.min(100, b.pct)}" max="100" aria-label="پیشرفت بودجه ${esc(b.cat)}"></progress>
+      <div class="budget-meta"><span>${money(b.used)} از ${money(b.limit)} (${b.pct}٪)</span><span>${remTxt}</span></div>
+    </div>`;
+  }).join('')}</div></div>`;
+}
+function budgetSettingsCard() {
+  const budgets = DB.get().budgets || {};
+  const entries = Object.entries(budgets).filter(([, v]) => Number.isSafeInteger(v) && v > 0);
+  const expCats = Cats.get('expense');
+  const opts = expCats.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+  return `<div class="card"><b>بودجه ماهانه دسته‌های هزینه</b>
+    <form class="f mt-8" data-submit="set-budget">
+      <label>دسته هزینه${expCats.length ? `<select name="category">${opts}</select>` : `<input name="category" maxlength="80" placeholder="مثلاً خوراک" required>`}</label>
+      <label>سقف ماهانه<input name="limit" data-kind="money" inputmode="numeric" placeholder="مبلغ" required></label>
+      <button type="submit" class="p">ذخیره بودجه</button>
+    </form>
+    ${entries.length ? `<div class="budget-list">${entries.map(([k, v]) => `<div class="budget-item"><div class="budget-head"><b>${esc(k)}</b><span>${money(v)}</span><button type="button" class="d" data-action="del-budget" data-id="${esc(k)}">حذف</button></div></div>`).join('')}</div>` : '<p class="info-note">هنوز بودجه‌ای تعریف نشده است.</p>'}
+  </div>`;
+}
+function nextRecurringDate(iso, period) {
+  if (period === 'weekly') return Calc.addDays(iso, 7);
+  const [jy, jm, jd] = Calc.toJalali(+iso.slice(0, 4), +iso.slice(5, 7), +iso.slice(8, 10));
+  let ny = jy, nm = jm + 1;
+  if (nm > 12) { nm = 1; ny++; }
+  const maxD = Calc.monthDaysJ(ny, nm);
+  const nd = Math.min(jd, maxD);
+  const [gy, gm, gd] = Calc.toGregorian(ny, nm, nd);
+  return `${gy}-${String(gm).padStart(2, '0')}-${String(gd).padStart(2, '0')}`;
+}
+function recurringCard() {
+  const list = (DB.get().recurring || []).slice().sort((a, b) => String(a.nextDate).localeCompare(String(b.nextDate)));
+  const today = Calc.todayIso();
+  const cats = [...new Set([...Cats.get('expense'), ...Cats.get('income')])].map(c => `<option value="${esc(c)}">`).join('');
+  const hasActiveAcc = Accounts.active().length > 0;
+  return `<div class="card"><b>تراکنش‌های دوره‌ای (هفتگی / ماهانه)</b>
+    ${!hasActiveAcc ? '<p class="info-note">برای افزودن تراکنش دوره‌ای، ابتدا یک حساب فعال در بخش «حساب‌ها» بسازید.</p>' : ''}
+    <form class="f mt-8" data-submit="add-recurring">
+      <label>نوع<select name="kind"><option value="expense">هزینه دوره‌ای</option><option value="income">درآمد دوره‌ای</option></select></label>
+      <label>عنوان<input name="title" maxlength="120" placeholder="مثلاً اجاره یا حقوق" required></label>
+      <label>مبلغ<input name="amount" inputmode="numeric" required></label>
+      <label>دوره<select name="period"><option value="monthly">ماهانه</option><option value="weekly">هفتگی</option></select></label>
+      <label>حساب<select name="accountId">${accOpts(false)}</select></label>
+      <label>تاریخ شروع / سررسید بعدی<input name="nextDate" data-kind="date" value="${Calc.isoToJ(CAL.sel)}"></label>
+      <label>دسته<input name="category" list="recCatList" maxlength="80"></label><datalist id="recCatList">${cats}</datalist>
+      <button type="submit" class="p"${hasActiveAcc ? '' : ' disabled'}>افزودن</button>
+    </form>
+    ${list.length ? `<div class="rec-list">${list.map(r => {
+      const due = r.nextDate <= today;
+      return `<div class="rec-item">
+        <div class="rec-head"><b>${esc(r.title)}</b>${due ? '<span class="st chip-warn">سررسید رسیده</span>' : '<span class="st chip-muted">' + (r.period === 'weekly' ? 'هفتگی' : 'ماهانه') + '</span>'}</div>
+        <div class="rec-meta"><span>${r.kind === 'income' ? 'درآمد' : 'هزینه'} · ${money(r.amount)} · ${esc(Accounts.name(r.accountId))}</span><span>سررسید: ${Calc.isoToJ(r.nextDate)}</span></div>
+        <div class="rec-actions">
+          <button type="button" class="p" data-action="record-recurring" data-id="${r.id}">ثبت این دوره</button>
+          <button type="button" class="d" data-action="del-recurring" data-id="${r.id}">حذف</button>
+        </div>
+      </div>`;
+    }).join('')}</div>` : '<p class="info-note">تراکنش دوره‌ای ثبت نشده است.</p>'}
+  </div>`;
+}
+function goalsCard() {
+  const list = DB.get().goals || [];
+  return `<div class="card"><b>اهداف پس‌انداز</b>
+    <form class="f mt-8" data-submit="add-goal">
+      <label>عنوان هدف<input name="title" maxlength="120" placeholder="مثلاً خرید لپ‌تاپ" required></label>
+      <label>مبلغ هدف<input name="target" data-kind="money" inputmode="numeric" required></label>
+      <label>موجودی فعلی پس‌انداز<input name="saved" data-kind="money" inputmode="numeric" value="0"></label>
+      <button type="submit" class="p">افزودن هدف</button>
+    </form>
+    ${list.length ? `<div class="goal-list">${list.map(g => {
+      const pct = Math.min(100, Math.round((g.saved / g.target) * 100));
+      const rem = Math.max(0, g.target - g.saved);
+      const done = g.saved >= g.target;
+      return `<div class="goal-item">
+        <div class="goal-head"><b>${esc(g.title)}</b>${done ? '<span class="st chip-ok">تکمیل شده</span>' : `<span class="st chip-muted">${pct}٪</span>`}</div>
+        <progress class="budget-progress" value="${pct}" max="100" aria-label="پیشرفت هدف ${esc(g.title)}"></progress>
+        <div class="goal-meta"><span>${money(g.saved)} از ${money(g.target)}</span><span>مانده: ${money(rem)}</span></div>
+        <div class="goal-actions">
+          <button type="button" data-action="topup-goal" data-id="${g.id}">افزودن پس‌انداز</button>
+          <button type="button" class="d" data-action="del-goal" data-id="${g.id}">حذف</button>
+        </div>
+      </div>`;
+    }).join('')}</div>` : '<p class="info-note">هنوز هدف پس‌اندازی ثبت نشده است.</p>'}
+  </div>`;
+}
+function debtReminderText(d) {
+  const unit = (DB.get().settings && DB.get().settings.unit) || 'تومان';
+  const rem = Debts.rem(d);
+  const label = d.kind === 'recv' ? 'مطالبه' : 'بدهی';
+  const due = d.due ? ` (سررسید: ${Calc.isoToJ(d.due)})` : '';
+  return `یادآوری ${label} — طرف حساب: ${d.party} | مبلغ باقی‌مانده: ${Calc.fmt(rem)} ${unit}${due}`;
+}
+
 function dashboard() {
   if (!DB.get().accounts.length) {
     return `<div class="card empty-welcome">
@@ -255,6 +387,7 @@ function dashboard() {
   ${s.overdue.length ? `<div class="card al-bad"><b>هشدار: اقساط عقب‌افتاده</b>${s.overdue.map(row).join('')}</div>` : ''}
   ${s.soon.length ? `<div class="card al-info"><b>سررسیدهای نزدیک</b>${s.soon.map(row).join('')}</div>` : ''}
   ${debtAlert()}
+  ${budgetsDashboardCard()}
   <div class="card"><b>درآمد و هزینه ماهانه</b><div class="mt-8">${monthlyBarSvg(m)}</div></div>
   ${chartsBlock()}
   <div class="card"><b>آخرین تراکنش‌ها</b>${txTable(Tx.sorted().slice(0, 8), false)}</div>`;
@@ -296,37 +429,50 @@ function transactions() {
   const all = Tx.sorted(false).filter(t => {
     if (nq && !Calc.normText(t.title + ' ' + (t.category || '') + ' ' + (t.ref || '') + ' ' + Accounts.name(t.accountId)).includes(nq)) return false;
     if (TXF.type && t.type !== TXF.type) return false;
+    if (TXF.accountId && t.accountId !== TXF.accountId && t.toAccountId !== TXF.accountId) return false;
     if (Number.isSafeInteger(minN) && t.amount < minN) return false;
     if (Number.isSafeInteger(maxN) && t.amount > maxN) return false;
     if (fromIso && Calc.isValidIso(fromIso) && t.date < fromIso) return false;
     if (toIso && Calc.isValidIso(toIso) && t.date > toIso) return false;
     return true;
   });
+  if (TXF.sort === 'oldest') all.reverse();
+  else if (TXF.sort === 'amount_desc') all.sort((a, b) => b.amount - a.amount || String(b.date).localeCompare(String(a.date)));
+  else if (TXF.sort === 'amount_asc') all.sort((a, b) => a.amount - b.amount || String(b.date).localeCompare(String(a.date)));
   const totalPages = Math.max(1, Math.ceil(all.length / TXPAGE_SIZE));
   if (TXPAGE >= totalPages) TXPAGE = totalPages - 1;
   if (TXPAGE < 0) TXPAGE = 0;
   const list = all.slice(TXPAGE * TXPAGE_SIZE, (TXPAGE + 1) * TXPAGE_SIZE);
   const cats = [...Cats.get('income'), ...Cats.get('expense')].map(c => `<option value="${esc(c)}">`).join('');
-  const activeCount = [TXF.type, TXF.minAmt, TXF.maxAmt, TXF.from, TXF.to].filter(Boolean).length;
+  const SORT_LABELS = { newest: 'جدیدترین', oldest: 'قدیمی‌ترین', amount_desc: 'بیشترین مبلغ', amount_asc: 'کمترین مبلغ' };
+  const sortActive = TXF.sort && TXF.sort !== 'newest';
+  const activeCount = [TXF.type, TXF.accountId, sortActive ? TXF.sort : '', TXF.minAmt, TXF.maxAmt, TXF.from, TXF.to].filter(Boolean).length;
   const activeChips = activeCount ? `<div class="txf-chips">
     ${TXF.type ? `<span class="txf-chip">${esc(Tx.LABEL[TXF.type] || TXF.type)}</span>` : ''}
+    ${TXF.accountId ? `<span class="txf-chip">${esc(Accounts.name(TXF.accountId))}</span>` : ''}
+    ${sortActive ? `<span class="txf-chip">${esc(SORT_LABELS[TXF.sort] || TXF.sort)}</span>` : ''}
     ${TXF.minAmt ? `<span class="txf-chip">از ${esc(TXF.minAmt)}</span>` : ''}
     ${TXF.maxAmt ? `<span class="txf-chip">تا ${esc(TXF.maxAmt)}</span>` : ''}
     ${TXF.from ? `<span class="txf-chip">از ${esc(TXF.from)}</span>` : ''}
     ${TXF.to ? `<span class="txf-chip">تا ${esc(TXF.to)}</span>` : ''}
     <button type="button" class="txf-reset-link" data-action="clear-tx-filter">پاک‌کردن</button>
   </div>` : '';
+  const txAccOpts = Accounts.all(true).map(a => `<option value="${a.id}" ${TXF.accountId === a.id ? 'selected' : ''}>${esc(a.name)}${a.archived ? ' (بایگانی)' : ''}</option>`).join('');
   const filterBar = `<details class="txf"${activeCount ? ' open' : ''}>
     <summary class="txf-toggle">${UI.icon('settings', 16)}<span>فیلتر</span>${activeCount ? `<span class="txf-badge">${activeCount}</span>` : ''}</summary>
     <form class="txf-panel" data-submit="apply-tx-filter">
-      <div class="txf-field"><label>نوع تراکنش<select name="type"><option value="">همه انواع</option>${Object.entries(Tx.LABEL).map(([k, l]) => `<option value="${k}" ${TXF.type === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
+      <div class="txf-pair">
+        <label>نوع تراکنش<select name="type"><option value="">همه انواع</option>${Object.entries(Tx.LABEL).map(([k, l]) => `<option value="${k}" ${TXF.type === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        <label>حساب<select name="accountId"><option value="">همه حساب‌ها</option>${txAccOpts}</select></label>
+      </div>
+      <div class="txf-field"><label>مرتب‌سازی<select name="sort">${Object.entries(SORT_LABELS).map(([k, l]) => `<option value="${k}" ${(TXF.sort || 'newest') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
       <div class="txf-pair">
         <label>از مبلغ<input name="minAmt" value="${esc(TXF.minAmt)}" inputmode="numeric" placeholder="حداقل"></label>
         <label>تا مبلغ<input name="maxAmt" value="${esc(TXF.maxAmt)}" inputmode="numeric" placeholder="حداکثر"></label>
       </div>
       <div class="txf-pair">
-        <label>از تاریخ<input name="from" value="${esc(TXF.from)}" placeholder="1405/01/01"></label>
-        <label>تا تاریخ<input name="to" value="${esc(TXF.to)}" placeholder="1405/12/29"></label>
+        <label>از تاریخ<input name="from" data-kind="date" data-optional="1" value="${esc(TXF.from)}" placeholder="1405/01/01"></label>
+        <label>تا تاریخ<input name="to" data-kind="date" data-optional="1" value="${esc(TXF.to)}" placeholder="1405/12/29"></label>
       </div>
       <div class="txf-actions">
         <button type="submit" class="p">اعمال فیلتر</button>
@@ -389,6 +535,7 @@ function settings() {
     ${s.lastBackupAt ? `<p class="info-note">آخرین پشتیبان: ${esc(s.lastBackupAt.slice(0, 10))}</p>` : '<p class="info-note">هنوز پشتیبان گرفته نشده است.</p>'}
   </div>
   ${catCard()}
+  ${budgetSettingsCard()}
   <div class="card"><b>پشتیبان‌گیری و بازیابی</b>
     <div class="backup-grid mt-8">
       <button type="button" class="bk-btn" data-action="export-json">پشتیبان JSON</button>
@@ -493,7 +640,7 @@ function debtAlert() {
 }
 function debtsPage() {
   const nq = Calc.normText(q);
-  const tbl = k => `<div class="card tw"><b>${k === 'recv' ? 'مطالبات' : 'بدهی‌ها'}</b><table><tr><th>طرف حساب</th><th>کل</th><th>${k === 'recv' ? 'دریافت‌شده' : 'پرداخت‌شده'}</th><th>مانده</th><th>سررسید</th><th>وضعیت</th><th></th></tr>${Debts.all(k).filter(d => !nq || Calc.normText(d.party).includes(nq)).map(d => `<tr><td>${esc(d.party)}</td><td>${money(d.total)}</td><td>${money(Debts.paid(d))}</td><td>${money(Debts.rem(d))}</td><td>${d.due ? Calc.isoToJ(d.due) : '—'}</td><td>${UI.statusChip(Debts.status(d))}</td><td><button type="button" data-action="edit-debt" data-id="${d.id}">ویرایش</button> <button type="button" data-action="pay-debt" data-id="${d.id}">${k === 'recv' ? 'ثبت وصول' : 'ثبت پرداخت'}</button> <button type="button" class="d" data-action="del-debt" data-id="${d.id}">حذف</button></td></tr>${(d.payments || []).map(p => `<tr><td colspan="6">پرداخت ${Calc.isoToJ(p.date)} — ${money(p.amount)} ${p.voidedAt ? '<span class="tag">ابطال‌شده</span>' : ''}</td><td>${!p.voidedAt ? `<button type="button" class="d" data-action="void-debt-pay" data-id="${d.id}" data-pid="${p.id}">ابطال پرداخت</button>` : ''}</td></tr>`).join('')}`).join('')}</table></div>`;
+  const tbl = k => `<div class="card tw"><b>${k === 'recv' ? 'مطالبات' : 'بدهی‌ها'}</b><table><tr><th>طرف حساب</th><th>کل</th><th>${k === 'recv' ? 'دریافت‌شده' : 'پرداخت‌شده'}</th><th>مانده</th><th>سررسید</th><th>وضعیت</th><th></th></tr>${Debts.all(k).filter(d => !nq || Calc.normText(d.party).includes(nq)).map(d => `<tr><td>${esc(d.party)}</td><td>${money(d.total)}</td><td>${money(Debts.paid(d))}</td><td>${money(Debts.rem(d))}</td><td>${d.due ? Calc.isoToJ(d.due) : '—'}</td><td>${UI.statusChip(Debts.status(d))}</td><td><button type="button" data-action="edit-debt" data-id="${d.id}">ویرایش</button> <button type="button" data-action="pay-debt" data-id="${d.id}">${k === 'recv' ? 'ثبت وصول' : 'ثبت پرداخت'}</button> ${Debts.rem(d) > 0 ? `<button type="button" data-action="copy-debt" data-id="${d.id}">کپی یادآوری</button> ` : ''}<button type="button" class="d" data-action="del-debt" data-id="${d.id}">حذف</button></td></tr>${(d.payments || []).map(p => `<tr><td colspan="6">پرداخت ${Calc.isoToJ(p.date)} — ${money(p.amount)} ${p.voidedAt ? '<span class="tag">ابطال‌شده</span>' : ''}</td><td>${!p.voidedAt ? `<button type="button" class="d" data-action="void-debt-pay" data-id="${d.id}" data-pid="${p.id}">ابطال پرداخت</button>` : ''}</td></tr>`).join('')}`).join('')}</table></div>`;
   return `<div class="card"><form class="f" data-submit="add-debt" data-preserve="debtForm">
     <label>نوع<select name="kind"><option value="recv">مطالبه (باید دریافت کنم)</option><option value="pay">بدهی (باید بپردازم)</option></select></label>
     <label>نام طرف حساب<input name="party" maxlength="120" required></label>
@@ -521,8 +668,8 @@ function reportsPage() {
   const r = lastRes, v = n => esc(RF[n]);
   return `<div class="card noprint"><form class="f" data-submit="apply-report">
     <label>گزارش${sel('id', Rep.LIST)}</label>
-    <label>از تاریخ<input name="from" value="${v('from')}" placeholder="1405/01/01"></label>
-    <label>تا تاریخ<input name="to" value="${v('to')}" placeholder="1405/12/29"></label>
+    <label>از تاریخ<input name="from" data-kind="date" data-optional="1" value="${v('from')}" placeholder="1405/01/01"></label>
+    <label>تا تاریخ<input name="to" data-kind="date" data-optional="1" value="${v('to')}" placeholder="1405/12/29"></label>
     <label>نوع تراکنش${sel('type', Tx.LABEL, 'همه')}</label>
     <label>دسته‌بندی<input name="category" value="${v('category')}"></label>
     <label>حساب${sel('accountId', accs, 'همه')}</label>
@@ -574,7 +721,7 @@ function calendarPage() {
       <label>تاریخ شمسی<input name="date" value="${Calc.isoToJ(CAL.sel)}"></label>
       <button type="submit" class="p">افزودن</button>
     </form>
-    <label class="fs-12">حساب برای «ثبت واقعی»: <select id="calAcc">${accOpts(false)}</select></label></div>`;
+    <label class="fs-12">حساب برای «ثبت واقعی»: <select id="calAcc">${accOpts(false)}</select></label></div>${recurringCard()}`;
 }
 function notifPage() {
   const n = Notif.build();
@@ -643,7 +790,7 @@ function capitalPage() {
   <div class="card tw"><b>دارایی‌ها</b><table><tr><th>عنوان</th><th>نوع</th><th>اولیه</th><th>فعلی</th><th>سود/زیان</th><th></th></tr>
   ${assets.map(a => `<tr><td>${esc(a.title)}</td><td>${esc(Capital.ATYPES[a.type] || a.type)}</td><td>${money(a.initial)}</td><td>${money(a.current)}</td><td class="${Capital.pl(a) >= 0 ? 'pos' : 'neg'}">${money(Capital.pl(a))}</td>
     <td><button type="button" data-action="set-asset-val" data-id="${a.id}">تغییر ارزش</button> <button type="button" class="d" data-action="del-asset" data-id="${a.id}">حذف</button></td></tr>`).join('') || '<tr><td colspan="6">دارایی ثبت نشده</td></tr>'}
-  </table></div>`;
+  </table></div>${goalsCard()}`;
 }
 
 /* ===== دسترسی سریع با نقش dialog، تله فوکوس، Escape و قفل اسکرول (P2-3) ===== */
@@ -750,7 +897,7 @@ const ACTIONS = {
     await Tx.voidTx(el.dataset.id, 'حذف توسط کاربر');
     toast('تراکنش حذف شد'); render();
   })),
-  'clear-tx-filter': () => { TXF = { type: '', minAmt: '', maxAmt: '', from: '', to: '' }; TXPAGE = 0; render(); },
+  'clear-tx-filter': () => { TXF = { type: '', accountId: '', sort: 'newest', minAmt: '', maxAmt: '', from: '', to: '' }; TXPAGE = 0; render(); },
   'edit-tx': el => { EDIT = el.dataset.id; render(); scrollTo(0, 0); },
   'cancel-edit-tx': () => { EDIT = null; render(); },
   'tx-prev': () => { TXPAGE = Math.max(0, TXPAGE - 1); render(); },
@@ -825,6 +972,66 @@ const ACTIONS = {
     if (r) { await Debts.pay(el.dataset.id, Calc.parseMoney(r.a), $('#dAcc').value, Calc.jToIso($('#dDate').value)); toast('ثبت شد'); render(); }
   }),
   'del-debt': el => UI.confirm('حذف', 'این مورد حذف شود؟', 'حذف', true).then(ok => ok && safe(async () => { await Debts.remove(el.dataset.id); toast('حذف شد'); render(); })),
+  'copy-debt': el => safe(async () => {
+    const d = DB.get().debts.find(x => x.id === el.dataset.id); if (!d) return;
+    const text = debtReminderText(d);
+    let copied = false;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(text); copied = true; }
+    } catch (_) {}
+    if (!copied) {
+      const ta = document.createElement('textarea');
+      ta.value = text; ta.setAttribute('readonly', ''); ta.className = 'sr-only';
+      document.body.appendChild(ta); ta.select();
+      try { copied = document.execCommand('copy'); } catch (_) {}
+      ta.remove();
+    }
+    toast(copied ? 'متن یادآوری کپی شد' : text);
+  }),
+  'del-budget': el => UI.confirm('حذف بودجه', 'بودجه این دسته حذف شود؟', 'حذف', true).then(ok => ok && safe(async () => {
+    await DB.commitWithLock(s => { if (s.budgets && Object.prototype.hasOwnProperty.call(s.budgets, el.dataset.id)) delete s.budgets[el.dataset.id]; });
+    toast('بودجه حذف شد'); render();
+  })),
+  'record-recurring': el => safe(async () => {
+    await DB.commitWithLock(s => {
+      s.recurring = Array.isArray(s.recurring) ? s.recurring : [];
+      const r = s.recurring.find(x => x.id === el.dataset.id);
+      if (!r) throw new Error('تراکنش دوره‌ای یافت نشد');
+      const acc = (s.accounts || []).find(a => a.id === r.accountId && !a.archived);
+      if (!acc) throw new Error('حساب مرتبط فعال نیست');
+      const seq = DB.nextSeq ? DB.nextSeq(s) : (s.seq = (s.seq || 0) + 1);
+      s.transactions.push({
+        id: DB.uid(), type: r.kind, title: r.title, amount: r.amount, date: r.nextDate,
+        accountId: r.accountId, toAccountId: '', category: r.category || '', ref: '', seq,
+        createdAt: new Date().toISOString()
+      });
+      r.nextDate = nextRecurringDate(r.nextDate, r.period);
+    });
+    toast('تراکنش این دوره ثبت شد'); render();
+  }),
+  'del-recurring': el => UI.confirm('حذف تراکنش دوره‌ای', 'این تراکنش دوره‌ای حذف شود؟', 'حذف', true).then(ok => ok && safe(async () => {
+    await DB.commitWithLock(s => { s.recurring = (s.recurring || []).filter(x => x.id !== el.dataset.id); });
+    toast('حذف شد'); render();
+  })),
+  'topup-goal': el => safe(async () => {
+    const g = (DB.get().goals || []).find(x => x.id === el.dataset.id); if (!g) return;
+    const r = await UI.ask('افزودن پس‌انداز', [{ name: 'amount', label: 'مبلغ اضافه‌شونده به «' + g.title + '»', kind: 'money' }]);
+    if (!r) return;
+    const add = Calc.parseMoney(r.amount);
+    if (!Number.isSafeInteger(add) || add <= 0) throw new Error('مبلغ باید عدد صحیح مثبت باشد');
+    await DB.commitWithLock(s => {
+      const target = (s.goals || []).find(x => x.id === g.id);
+      if (!target) throw new Error('هدف یافت نشد');
+      const next = target.saved + add;
+      if (!Number.isSafeInteger(next)) throw new Error('مجموع از سقف مجاز بیشتر است');
+      target.saved = next;
+    });
+    toast('پس‌انداز به‌روز شد'); render();
+  }),
+  'del-goal': el => UI.confirm('حذف هدف', 'این هدف پس‌انداز حذف شود؟', 'حذف', true).then(ok => ok && safe(async () => {
+    await DB.commitWithLock(s => { s.goals = (s.goals || []).filter(x => x.id !== el.dataset.id); });
+    toast('هدف حذف شد'); render();
+  })),
   'void-debt-pay': el => safe(async () => {
     if (!(await UI.confirm('ابطال پرداخت', 'این پرداخت ابطال شود و موجودی حساب بازگردد؟', 'ابطال', true))) return;
     const r = await UI.ask('دلیل ابطال', [{ name: 'reason', label: 'دلیل (اختیاری)', value: 'ابطال توسط کاربر' }]);
@@ -956,7 +1163,7 @@ const SUBMITS = {
     if (from && (!fromIso || !Calc.isValidIso(fromIso))) throw new Error('تاریخ شروع فیلتر نامعتبر است (نمونه: 1405/01/01)');
     if (to && (!toIso || !Calc.isValidIso(toIso))) throw new Error('تاریخ پایان فیلتر نامعتبر است (نمونه: 1405/12/29)');
     if (fromIso && toIso && fromIso > toIso) throw new Error('تاریخ شروع نمی‌تواند بعد از تاریخ پایان باشد');
-    TXF = { type: v.type || '', minAmt, maxAmt, from, to };
+    TXF = { type: v.type || '', accountId: v.accountId || '', sort: ['newest','oldest','amount_desc','amount_asc'].includes(v.sort) ? v.sort : 'newest', minAmt, maxAmt, from, to };
     TXPAGE = 0;
     render();
   }),
@@ -964,7 +1171,46 @@ const SUBMITS = {
   'add-plan': f => safe(async () => { const v = fd(f); await Cal.addPlanned(v.kind, v.title, Calc.parseMoney(v.amount), Calc.jToIso(v.date)); render(); }),
   'add-cat': f => safe(async () => { await Cats.add(f.dataset.kind, fd(f).n); render(); }),
   'add-capital': f => safe(async () => { const v = fd(f); await Capital.record(v.cap, Calc.parseMoney(v.amount), v.accountId, Calc.jToIso(v.date)); toast('ثبت شد'); render(); }),
-  'add-asset': f => safe(async () => { const v = fd(f); await Capital.addAsset(v.title, v.type, Calc.parseMoney(v.initial), Calc.parseMoney(v.current), Calc.jToIso(v.date), ''); toast('دارایی افزوده شد'); render(); })
+  'add-asset': f => safe(async () => { const v = fd(f); await Capital.addAsset(v.title, v.type, Calc.parseMoney(v.initial), Calc.parseMoney(v.current), Calc.jToIso(v.date), ''); toast('دارایی افزوده شد'); render(); }),
+  'set-budget': f => safe(async () => {
+    const v = fd(f);
+    const cat = String(v.category || '').trim();
+    const limit = Calc.parseMoney(v.limit);
+    if (!cat || ['__proto__','constructor','prototype'].includes(cat)) throw new Error('دسته هزینه نامعتبر است');
+    if (!Number.isSafeInteger(limit) || limit <= 0) throw new Error('سقف بودجه باید عدد صحیح مثبت باشد');
+    await DB.commitWithLock(s => { s.budgets = s.budgets && typeof s.budgets === 'object' ? s.budgets : {}; s.budgets[cat] = limit; });
+    toast('بودجه ذخیره شد'); render();
+  }),
+  'add-recurring': f => safe(async () => {
+    const v = fd(f);
+    const title = String(v.title || '').trim();
+    const amount = Calc.parseMoney(v.amount);
+    const nextDate = Calc.jToIso(v.nextDate);
+    if (!title) throw new Error('عنوان الزامی است');
+    if (!Number.isSafeInteger(amount) || amount <= 0) throw new Error('مبلغ باید عدد صحیح مثبت باشد');
+    if (!nextDate || !Calc.isValidIso(nextDate)) throw new Error('تاریخ سررسید نامعتبر است');
+    if (!['income','expense'].includes(v.kind) || !['weekly','monthly'].includes(v.period)) throw new Error('نوع یا دوره نامعتبر است');
+    Accounts.assertActive(v.accountId);
+    await DB.commitWithLock(s => {
+      s.recurring = Array.isArray(s.recurring) ? s.recurring : [];
+      s.recurring.push({ id: DB.uid(), kind: v.kind, title, amount, period: v.period, accountId: v.accountId, category: String(v.category || '').trim(), nextDate });
+    });
+    toast('تراکنش دوره‌ای افزوده شد'); render();
+  }),
+  'add-goal': f => safe(async () => {
+    const v = fd(f);
+    const title = String(v.title || '').trim();
+    const target = Calc.parseMoney(v.target);
+    const saved = v.saved && String(v.saved).trim() ? Calc.parseMoney(v.saved) : 0;
+    if (!title) throw new Error('عنوان هدف الزامی است');
+    if (!Number.isSafeInteger(target) || target <= 0) throw new Error('مبلغ هدف باید عدد صحیح مثبت باشد');
+    if (!Number.isSafeInteger(saved) || saved < 0) throw new Error('موجودی فعلی نامعتبر است');
+    await DB.commitWithLock(s => {
+      s.goals = Array.isArray(s.goals) ? s.goals : [];
+      s.goals.push({ id: DB.uid(), title, target, saved, createdAt: new Date().toISOString() });
+    });
+    toast('هدف پس‌انداز افزوده شد'); render();
+  })
 };
 
 const CHANGES = {
