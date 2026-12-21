@@ -1027,12 +1027,10 @@ const ACTIONS = {
     const iso = Calc.jToIso(r.date);
     if (!Number.isSafeInteger(add) || add <= 0) throw new Error('مبلغ باید عدد صحیح مثبت باشد');
     if (!iso || !Calc.isValidIso(iso)) throw new Error('تاریخ نامعتبر است');
-    Accounts.assertActive(r.accountId);
     await DB.commitWithLock(s => {
       const target = (s.goals || []).find(x => x.id === g.id);
       if (!target) throw new Error('هدف یافت نشد');
-      const acc = (s.accounts || []).find(a => a.id === r.accountId && !a.archived);
-      if (!acc) throw new Error('حساب انتخاب‌شده فعال نیست');
+      Accounts.assertActive(s, r.accountId);
       const next = target.saved + add;
       if (!Number.isSafeInteger(next)) throw new Error('مجموع از سقف مجاز بیشتر است');
       const seq = DB.nextSeq ? DB.nextSeq(s) : (s.seq = (s.seq || 0) + 1);
@@ -1062,12 +1060,10 @@ const ACTIONS = {
     const iso = Calc.jToIso(r.date);
     if (!Number.isSafeInteger(amt) || amt <= 0) throw new Error('مبلغ باید عدد صحیح مثبت باشد');
     if (!iso || !Calc.isValidIso(iso)) throw new Error('تاریخ نامعتبر است');
-    Accounts.assertActive(r.accountId);
     await DB.commitWithLock(s => {
       const target = (s.goals || []).find(x => x.id === g.id);
       if (!target) throw new Error('هدف یافت نشد');
-      const acc = (s.accounts || []).find(a => a.id === r.accountId && !a.archived);
-      if (!acc) throw new Error('حساب انتخاب‌شده فعال نیست');
+      Accounts.assertActive(s, r.accountId);
       if (amt > target.saved) throw new Error('مبلغ برداشت نمی‌تواند بیشتر از موجودی فعلی پس‌انداز باشد');
       const seq = DB.nextSeq ? DB.nextSeq(s) : (s.seq = (s.seq || 0) + 1);
       s.transactions.push({
@@ -1244,8 +1240,8 @@ const SUBMITS = {
     if (!Number.isSafeInteger(amount) || amount <= 0) throw new Error('مبلغ باید عدد صحیح مثبت باشد');
     if (!nextDate || !Calc.isValidIso(nextDate)) throw new Error('تاریخ سررسید نامعتبر است');
     if (!['income','expense'].includes(v.kind) || !['weekly','monthly'].includes(v.period)) throw new Error('نوع یا دوره نامعتبر است');
-    Accounts.assertActive(v.accountId);
     await DB.commitWithLock(s => {
+      Accounts.assertActive(s, v.accountId);
       s.recurring = Array.isArray(s.recurring) ? s.recurring : [];
       s.recurring.push({ id: DB.uid(), kind: v.kind, title, amount, period: v.period, accountId: v.accountId, category: String(v.category || '').trim(), nextDate });
     });
