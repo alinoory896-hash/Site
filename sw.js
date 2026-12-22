@@ -1,6 +1,6 @@
-/* Service Worker نسخه‌دار v21: HTML شبکه‌اول، دارایی‌های ثابت stale-while-revalidate */
+/* Service Worker نسخه‌دار v26: HTML شبکه‌اول، دارایی‌های ثابت stale-while-revalidate */
 const CACHE_PREFIX = 'capital-manager-';
-const CACHE = CACHE_PREFIX + 'v21';
+const CACHE = CACHE_PREFIX + 'v26';
 const ASSETS = [
   './index.html',
   './manifest.json',
@@ -13,6 +13,7 @@ const ASSETS = [
   './fonts/Vazirmatn-Regular.woff2',
   './fonts/Vazirmatn-Bold.woff2',
   './js/calculations.js',
+  './js/storage-idb.js',
   './js/database.js',
   './js/accounts.js',
   './js/transactions.js',
