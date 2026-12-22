@@ -28,6 +28,7 @@ const Capital = (() => {
         category: 'سرمایه',
         ref: ''
       });
+      if (DB.pushAudit) DB.pushAudit(s, 'capital_record', CAP[cap] + ': ' + amount);
     });
   }
 
@@ -45,17 +46,19 @@ const Capital = (() => {
       current,
       date: date || Calc.todayIso(),
       notes: Calc.trimLimit(notes || '', 300)
-    }));
+    }) && (!DB.pushAudit || (DB.pushAudit(s, 'asset_add', cleanTitle + ' (' + current + ')'), true)));
   }
 
   const setValue = (id, v) => DB.commitWithLock(s => {
     if (!(Number.isSafeInteger(v) && v >= 0)) throw new Error('ارزش نامعتبر است');
     const a = s.assets.find(x => x.id === id);
     if (!a) throw new Error('دارایی یافت نشد');
+    const oldV = a.current;
     a.current = v;
+    if (DB.pushAudit) DB.pushAudit(s, 'asset_val', a.title + ': ' + oldV + ' -> ' + v);
   });
 
-  const removeAsset = id => DB.commitWithLock(s => { s.assets = s.assets.filter(a => a.id !== id); });
+  const removeAsset = id => DB.commitWithLock(s => { const a = s.assets.find(x => x.id === id); s.assets = s.assets.filter(x => x.id !== id); if (a && DB.pushAudit) DB.pushAudit(s, 'asset_del', a.title); });
   const pl = a => a.current - a.initial; // سود و زیان مستقل از جریان نقدی
 
   function summary(asOf = Calc.todayIso()) {
@@ -63,6 +66,8 @@ const Capital = (() => {
     const active = Calc.activeTx(s.transactions);
     const sumT = f => active.filter(t => (!t.date || t.date <= asOf) && f(t)).reduce((a, t) => a + t.amount, 0);
     const cash = s.accounts.reduce((a, x) => a + Accounts.balanceAt(x, asOf), 0);
+    // موجودی اهداف پس‌انداز (جداشده از حساب‌های جاری) بخشی از دارایی نقدی کاربر است و دوباره‌شماری نمی‌شود
+    const goals = (s.goals || []).reduce((a, g) => a + (g && Number.isSafeInteger(g.saved) && g.saved > 0 ? g.saved : 0), 0);
     // دارایی‌های cash/bank برای جلوگیری از شمارش مضاعف با حساب‌ها در جمع دارایی‌های غیرنقدی نمی‌آیند (P0-9)
     const assets = s.assets.filter(x => !['cash','bank'].includes(x.type)).reduce((a, x) => a + x.current, 0);
     const side = d => Inst.all().filter(c => c.direction === d).reduce((a, c) => a + Inst.sumC(c).remaining, 0);
@@ -70,8 +75,8 @@ const Capital = (() => {
     const recv = Debts.remaining('recv') + engaged;
     const liab = Debts.remaining('pay') + side('pay');
     return {
-      cash, free: cash, assets, engaged, recv, liab,
-      netWorth: cash + assets + recv - liab,
+      cash, free: cash, goals, assets, engaged, recv, liab,
+      netWorth: cash + goals + assets + recv - liab,
       initial: sumT(t => t.cap === 'initial'),
       injected: sumT(t => t.type === 'capital_in' && t.cap !== 'initial') - sumT(t => t.type === 'capital_out')
     };

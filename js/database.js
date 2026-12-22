@@ -188,6 +188,7 @@ const DB = (() => {
             if (!pay || typeof pay !== 'object') { errs.push('پرداخت قسط نامعتبر است'); continue; }
             registerId(pay.id, 'پرداخت قسط');
             if (!Number.isSafeInteger(pay.amount) || pay.amount <= 0 || !validIso(pay.date)) errs.push('مبلغ یا تاریخ پرداخت قسط نامعتبر است');
+            if (opts.strict && pay.txId && !txIds.has(pay.txId)) errs.push('تراکنش مرتبط با پرداخت قسط یافت نشد: ' + pay.txId);
           }
         }
       }
@@ -200,6 +201,7 @@ const DB = (() => {
         if (!pay || typeof pay !== 'object') { errs.push('پرداخت بدهی نامعتبر است'); continue; }
         registerId(pay.id, 'پرداخت بدهی');
         if (!Number.isSafeInteger(pay.amount) || pay.amount <= 0 || !validIso(pay.date)) errs.push('پرداخت بدهی نامعتبر است');
+        if (opts.strict && pay.txId && !txIds.has(pay.txId)) errs.push('تراکنش مرتبط با پرداخت بدهی یافت نشد: ' + pay.txId);
       }
     }
     for (const p of obj.planned || []) {
@@ -625,6 +627,7 @@ const DB = (() => {
       state.rev = oldRev + 1;
       const serialized = JSON.stringify(state);
       localStorage.setItem(KEY, serialized);
+      mirrorIDB(KEY, serialized);
       lastKnownRev = state.rev;
       cacheEpoch++;
       try {
@@ -670,7 +673,9 @@ const DB = (() => {
 
   function saveAutoSnapshot(obj) {
     try {
-      localStorage.setItem(AUTOSNAP_KEY, JSON.stringify({ at: new Date().toISOString(), data: obj }));
+      const snapStr = JSON.stringify({ at: new Date().toISOString(), data: obj });
+      localStorage.setItem(AUTOSNAP_KEY, snapStr);
+      mirrorIDB(AUTOSNAP_KEY, snapStr);
       return true;
     } catch (_) {
       return false;
@@ -700,6 +705,7 @@ const DB = (() => {
     }
     const serialized = JSON.stringify(next);
     localStorage.setItem(KEY, serialized);
+    mirrorIDB(KEY, serialized);
 
     applyInPlace(next);
     lastKnownRev = next.rev;
@@ -815,24 +821,78 @@ const DB = (() => {
     return out;
   }
 
+  function pushAudit(s, action, detail) {
+    if (!s || typeof s !== 'object') return;
+    s.audit = Array.isArray(s.audit) ? s.audit : [];
+    s.audit.push({ id: uid(), at: new Date().toISOString(), action: String(action || '').slice(0, 60), detail: String(detail || '').slice(0, 200) });
+    if (s.audit.length > 500) s.audit = s.audit.slice(-500);
+  }
+
   /* P1-2: استفاده از commitWithLock به‌جای commit خام */
   function log(action, detail) {
-    return commitWithLock(s => {
-      s.audit = s.audit || [];
-      s.audit.push({ id: uid(), at: new Date().toISOString(), action: String(action || '').slice(0, 60), detail: String(detail || '').slice(0, 200) });
-      if (s.audit.length > 500) s.audit = s.audit.slice(-500);
-    });
+    return commitWithLock(s => pushAudit(s, action, detail));
   }
 
   /* P1-8: تخمین مصرف فضای localStorage برای هشدار ظرفیت (۷۰٪) */
+  function idbAvailable() {
+    try { return typeof IDBStore !== 'undefined' && IDBStore && IDBStore.isSupported(); } catch (_) { return false; }
+  }
+  function mirrorIDB(k, serialized) {
+    try {
+      if (idbAvailable()) IDBStore.set(k, serialized);
+    } catch (_) {}
+  }
+  async function restoreFromIDBIfNewer() {
+    if (!idbAvailable()) return false;
+    if (writeLocked && corruptRaw != null) return false;
+    try {
+      const startRev = Number.isSafeInteger(state.rev) ? state.rev : 0;
+      const raw = await IDBStore.get(KEY);
+      if (!raw || typeof raw !== 'string') return false;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return false;
+      const remoteRev = Number.isSafeInteger(parsed.rev) ? parsed.rev : 0;
+      const currentRev = Number.isSafeInteger(state.rev) ? state.rev : 0;
+      if (currentRev !== startRev || remoteRev <= currentRev) return false;
+      if (writeLocked && corruptRaw != null) return false;
+      const safe = loadSafeObject(parsed);
+      if (!safe) return false;
+      assertReferentialIntegrity(safe);
+      assertLedgerBalances(safe, null);
+      applyInPlace(safe);
+      lastKnownRev = safe.rev;
+      cacheEpoch++;
+      try { localStorage.setItem(KEY, JSON.stringify(safe)); } catch (_) {}
+      listeners.forEach(cb => { try { cb({ type: 'remote', rev: safe.rev, source: 'idb' }); } catch (_) {} });
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   function storageStats() {
     try {
-      const raw = localStorage.getItem(KEY) || '';
-      const bytes = raw.length * 2; // UTF-16 estimate
+      let bytes = 0;
+      let keys = 0;
+      if (typeof localStorage.length === 'number' && typeof localStorage.key === 'function') {
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k && k.startsWith('capital-manager')) {
+            const v = localStorage.getItem(k) || '';
+            bytes += (k.length + v.length) * 2;
+            keys++;
+          }
+        }
+      } else {
+        const raw = localStorage.getItem(KEY) || '';
+        bytes = raw.length * 2;
+        keys = raw ? 1 : 0;
+      }
       const pct = Math.min(100, Math.round((bytes / STORAGE_BUDGET_BYTES) * 100));
-      return { bytes, budget: STORAGE_BUDGET_BYTES, pct, nearLimit: pct >= 70 };
+      const idbSupported = idbAvailable();
+      return { bytes, budget: STORAGE_BUDGET_BYTES, pct, keys, nearLimit: pct >= 70, idbSupported, mode: idbSupported ? 'idb+ls' : 'ls' };
     } catch (_) {
-      return { bytes: 0, budget: STORAGE_BUDGET_BYTES, pct: 0, nearLimit: false };
+      return { bytes: 0, budget: STORAGE_BUDGET_BYTES, pct: 0, keys: 0, nearLimit: false };
     }
   }
 
@@ -841,13 +901,74 @@ const DB = (() => {
     return commitWithLock(s => { s.quarantine = []; });
   }
 
+  function convertCurrencyUnit(s, fromUnit, toUnit) {
+    if (fromUnit === toUnit) return;
+    if (!['تومان', 'ریال'].includes(fromUnit) || !['تومان', 'ریال'].includes(toUnit)) {
+      throw new Error('واحد پول نامعتبر است');
+    }
+    const mul = fromUnit === 'تومان' && toUnit === 'ریال';
+    const conv = (n, label) => {
+      if (n == null || n === 0) return n;
+      if (!Number.isSafeInteger(n)) throw new Error('مقدار غیرصحیح در ' + label);
+      if (mul) {
+        const out = n * 10;
+        if (!Number.isSafeInteger(out)) throw new Error('سرریز عدد صحیح امن هنگام تبدیل ' + label);
+        return out;
+      }
+      if (n % 10 !== 0) throw new Error('تبدیل ریال به تومان بدون از دست رفتن رقم ممکن نیست (' + label + ': ' + n + ')');
+      return n / 10;
+    };
+    (s.accounts || []).forEach(a => { if (a) a.opening = conv(a.opening, 'موجودی اولیه حساب ' + a.name); });
+    (s.transactions || []).forEach(t => { if (t) t.amount = conv(t.amount, 'تراکنش ' + (t.title || t.id)); });
+    (s.contracts || []).forEach(c => {
+      if (!c) return;
+      c.total = conv(c.total, 'قرارداد ' + c.title);
+      if (c.prepay) c.prepay = conv(c.prepay, 'پیش‌پرداخت ' + c.title);
+      if (c.profit) c.profit = conv(c.profit, 'سود ' + c.title);
+      (c.installments || []).forEach(i => {
+        if (!i) return;
+        i.amount = conv(i.amount, 'قسط ' + i.n);
+        i.penalty = conv(i.penalty || 0, 'جریمه قسط ' + i.n);
+        i.discount = conv(i.discount || 0, 'تخفیف قسط ' + i.n);
+        (i.payments || []).forEach(p => { if (p) p.amount = conv(p.amount, 'پرداخت قسط ' + i.n); });
+      });
+    });
+    (s.debts || []).forEach(d => {
+      if (!d) return;
+      d.total = conv(d.total, 'بدهی/مطالبه ' + d.party);
+      (d.payments || []).forEach(p => { if (p) p.amount = conv(p.amount, 'پرداخت بدهی ' + d.party); });
+    });
+    (s.assets || []).forEach(a => {
+      if (!a) return;
+      a.initial = conv(a.initial, 'ارزش اولیه دارایی ' + a.title);
+      a.current = conv(a.current, 'ارزش فعلی دارایی ' + a.title);
+    });
+    (s.planned || []).forEach(p => { if (p) p.amount = conv(p.amount, 'برنامه ' + p.title); });
+    (s.recurring || []).forEach(r => { if (r) r.amount = conv(r.amount, 'تراکنش دوره‌ای ' + r.title); });
+    (s.goals || []).forEach(g => {
+      if (!g) return;
+      g.target = conv(g.target, 'هدف ' + g.title);
+      g.saved = conv(g.saved || 0, 'پس‌انداز ' + g.title);
+    });
+    if (s.budgets && typeof s.budgets === 'object') {
+      Object.keys(s.budgets).forEach(k => {
+        if (Object.prototype.hasOwnProperty.call(s.budgets, k)) s.budgets[k] = conv(s.budgets[k], 'بودجه ' + k);
+      });
+    }
+    s.settings.unit = toUnit;
+    pushAudit(s, 'currency_convert', fromUnit + ' -> ' + toUnit);
+  }
+
   return {
     SCHEMA_VERSION, get, getCacheEpoch, commit, commitWithLock,
     supportsAtomicLocks: () => typeof navigator !== 'undefined' && !!(navigator.locks && typeof navigator.locks.request === 'function'),
     uid, nextSeq, compareTx, replace, replaceWithLock, recover, recoverWithLock,
     startFreshWithLock, startFresh, saveAutoSnapshot, getAutoSnapshot,
-    empty, validate, quarantineInvalidRecords, checkRemote, onChange, migrate, log,
-    storageStats, clearQuarantine, findBalanceViolations,
+    empty, validate, quarantineInvalidRecords, checkRemote, onChange, migrate, pushAudit, log,
+    storageStats, clearQuarantine, findBalanceViolations, convertCurrencyUnit,
+    syncToIDB: () => idbAvailable() ? IDBStore.set(KEY, JSON.stringify(state)) : Promise.resolve(false),
+    restoreFromIDBIfNewer,
+    getStorageMode: () => idbAvailable() ? 'idb+ls' : 'ls',
     KEY, AUTOSNAP_KEY,
     recoveryInfo: () => ({ writeLocked, storageUnavailable, corruptRaw, storageFailure }),
     downloadCorruptRaw: () => corruptRaw

@@ -59,17 +59,21 @@ const Backup = (() => {
     const keyMat = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveKey']);
     const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: 100000, hash: 'SHA-256' }, keyMat, { name: 'AES-GCM', length: 256 }, false, ['encrypt']);
     const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, enc.encode(text)));
-    const b64 = u8 => btoa(String.fromCharCode(...u8));
+    const b64 = u8 => { let bin = ''; const step = 0x8000; for (let i = 0; i < u8.length; i += step) bin += String.fromCharCode.apply(null, u8.subarray(i, i + step)); return btoa(bin); };
     return JSON.stringify({ _encrypted: true, alg: 'AES-GCM-PBKDF2', iterations: 100000, salt: b64(salt), iv: b64(iv), data: b64(ct) }, null, 2);
   }
   async function decryptText(envelope, password) {
     if (!password) throw new Error('رمز عبور پشتیبان الزامی است');
     if (typeof crypto === 'undefined' || !crypto.subtle) throw new Error('مرورگر از رمزگشایی Web Crypto پشتیبانی نمی‌کند');
-    const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+    if (!envelope || envelope.alg !== 'AES-GCM-PBKDF2') throw new Error('الگوریتم رمزگذاری پشتیبان پشتیبانی نمی‌شود');
+    const iters = envelope.iterations == null ? 100000 : envelope.iterations;
+    if (!Number.isSafeInteger(iters) || iters < 100000 || iters > 1000000) throw new Error('تعداد تکرار PBKDF2 در فایل پشتیبان نامعتبر یا ناامن است');
+    const unb64 = s => { if (typeof s !== 'string' || !s.length) throw new Error('پارامتر رمزنگاری پشتیبان نامعتبر است'); return Uint8Array.from(atob(s), c => c.charCodeAt(0)); };
     const enc = new TextEncoder(), dec = new TextDecoder();
     const salt = unb64(envelope.salt), iv = unb64(envelope.iv), data = unb64(envelope.data);
+    if (salt.length < 16 || iv.length !== 12 || data.length < 1) throw new Error('اندازه پارامترهای رمزنگاری پشتیبان نامعتبر است');
     const keyMat = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveKey']);
-    const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: envelope.iterations || 100000, hash: 'SHA-256' }, keyMat, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+    const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: iters, hash: 'SHA-256' }, keyMat, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
     try {
       const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, data);
       return dec.decode(pt);
@@ -97,7 +101,9 @@ const Backup = (() => {
     if (obj && '_checksum' in obj) delete obj._checksum;
     // P1-6: ذخیره snapshot خودکار درون localStorage قبل از جایگزینی
     try { DB.saveAutoSnapshot(DB.get()); } catch (_) {}
-    return DB.recoverWithLock(obj);
+    const res = await DB.recoverWithLock(obj);
+    try { if (DB.log) await DB.log('backup_import', 'بازیابی پشتیبان (' + (obj.transactions ? obj.transactions.length : 0) + ' تراکنش)'); } catch (_) {}
+    return res;
   };
 
   return { MAX_IMPORT_BYTES, dl, safeCsvCell, buildBackupEnvelope, verifyChecksum, exportJSON, exportEncryptedJSON, exportCSV, exportQuarantine, importJSON };

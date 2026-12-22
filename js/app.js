@@ -213,6 +213,9 @@ function monthlyBarSvg(m) {
 }
 
 /* ===== بودجه ماهانه، تراکنش دوره‌ای، اهداف پس‌انداز و یادآوری بدهی (v17) ===== */
+function pushAudit(s, action, detail) {
+  if (DB.pushAudit) return DB.pushAudit(s, action, detail);
+}
 function currentMonthKeyJ() {
   const iso = Calc.todayIso();
   const [jy, jm] = Calc.toJalali(+iso.slice(0, 4), +iso.slice(5, 7), +iso.slice(8, 10));
@@ -226,11 +229,14 @@ function budgetSummary() {
   const mk = currentMonthKeyJ();
   const spent = {};
   for (const t of (st.transactions || [])) {
-    if (!t || t.voidedAt || t.type !== 'expense' || !t.date) continue;
+    if (!t || t.voidedAt || t.type !== 'expense' || !t.date || !Calc.isValidIso(t.date)) continue;
     const [ty, tm] = Calc.toJalali(+t.date.slice(0, 4), +t.date.slice(5, 7), +t.date.slice(8, 10));
     if (`${ty}-${String(tm).padStart(2, '0')}` !== mk) continue;
     const cat = String(t.category || '').trim();
-    if (cat) spent[cat] = (spent[cat] || 0) + t.amount;
+    if (cat && Number.isSafeInteger(t.amount) && t.amount > 0) {
+      const next = (spent[cat] || 0) + t.amount;
+      if (Number.isSafeInteger(next)) spent[cat] = next;
+    }
   }
   return keys.map(cat => {
     const limit = budgets[cat];
@@ -317,7 +323,8 @@ function goalsCard() {
     <form class="f mt-8" data-submit="add-goal">
       <label>عنوان هدف<input name="title" maxlength="120" placeholder="مثلاً خرید لپ‌تاپ" required></label>
       <label>مبلغ هدف<input name="target" data-kind="money" inputmode="numeric" required></label>
-      <label>موجودی فعلی پس‌انداز<input name="saved" data-kind="money" inputmode="numeric" value="0"></label>
+      <label>موجودی اولیه پس‌انداز<input name="saved" data-kind="money" inputmode="numeric" value="0"></label>
+      <label>حساب منبع (اگر موجودی اولیه بیشتر از ۰ باشد)<select name="accountId"><option value="">— بدون موجودی اولیه —</option>${accOpts(false)}</select></label>
       <button type="submit" class="p">افزودن هدف</button>
     </form>
     ${list.length ? `<div class="goal-list">${list.map(g => {
@@ -543,6 +550,7 @@ function settings() {
       <button type="button" class="bk-btn" data-action="export-json-enc">پشتیبان رمزگذاری‌شده</button>
       <button type="button" class="bk-btn" data-action="export-csv">خروجی CSV</button>
       <label class="bk-btn bk-file">بازیابی از فایل<input type="file" accept=".json,application/json" data-change="restore-file"></label>
+      ${DB.getAutoSnapshot && DB.getAutoSnapshot() ? '<button type="button" class="bk-btn" data-action="restore-autosnap">بازگردانی آخرین Snapshot</button>' : ''}
     </div>
     <p class="info-note">حداکثر حجم فایل ورودی: ۱۰ مگابایت. پیش از بازیابی، نسخه پشتیبان خودکار درون localStorage ذخیره می‌شود.</p>
   </div>
@@ -764,6 +772,7 @@ function capitalPage() {
   const nonCashTypes = Object.entries(Capital.ATYPES).filter(([k]) => !['cash', 'bank'].includes(k));
   return `<div class="grid">
     <div class="kpi"><small>نقد و حساب‌ها</small><b>${money(s.cash)}</b></div>
+    ${s.goals ? `<div class="kpi"><small>اهداف پس‌انداز</small><b>${money(s.goals)}</b></div>` : ''}
     <div class="kpi"><small>دارایی‌های غیرنقدی</small><b>${money(s.assets)}</b></div>
     <div class="kpi"><small>مطالبات + اقساط دریافتنی</small><b class="pos">${money(s.recv)}</b></div>
     <div class="kpi"><small>بدهی‌ها + اقساط پرداختنی</small><b class="neg">${money(s.liab)}</b></div>
@@ -990,7 +999,7 @@ const ACTIONS = {
     toast(copied ? 'متن یادآوری کپی شد' : text);
   }),
   'del-budget': el => UI.confirm('حذف بودجه', 'بودجه این دسته حذف شود؟', 'حذف', true).then(ok => ok && safe(async () => {
-    await DB.commitWithLock(s => { if (s.budgets && Object.prototype.hasOwnProperty.call(s.budgets, el.dataset.id)) delete s.budgets[el.dataset.id]; });
+    await DB.commitWithLock(s => { if (s.budgets && Object.prototype.hasOwnProperty.call(s.budgets, el.dataset.id)) { delete s.budgets[el.dataset.id]; pushAudit(s, 'budget_del', el.dataset.id); } });
     toast('بودجه حذف شد'); render();
   })),
   'record-recurring': el => safe(async () => {
@@ -1007,6 +1016,7 @@ const ACTIONS = {
         createdAt: new Date().toISOString()
       });
       r.nextDate = nextRecurringDate(r.nextDate, r.period);
+      pushAudit(s, 'recurring_record', r.title + ' (' + r.amount + ')');
     });
     toast('تراکنش این دوره ثبت شد'); render();
   }),
@@ -1079,7 +1089,7 @@ const ACTIONS = {
     toast('مبلغ از پس‌انداز کم و به حساب اضافه شد'); render();
   }),
   'del-goal': el => UI.confirm('حذف هدف', 'این هدف پس‌انداز حذف شود؟', 'حذف', true).then(ok => ok && safe(async () => {
-    await DB.commitWithLock(s => { s.goals = (s.goals || []).filter(x => x.id !== el.dataset.id); });
+    await DB.commitWithLock(s => { const g = (s.goals || []).find(x => x.id === el.dataset.id); s.goals = (s.goals || []).filter(x => x.id !== el.dataset.id); if (g) pushAudit(s, 'goal_del', g.title); });
     toast('هدف حذف شد'); render();
   })),
   'void-debt-pay': el => safe(async () => {
@@ -1113,6 +1123,12 @@ const ACTIONS = {
   }),
   'export-csv': () => { Backup.exportCSV(); },
   'export-quarantine': () => { Backup.exportQuarantine(); },
+  'restore-autosnap': () => UI.confirm('بازگردانی Snapshot', 'آخرین نسخه پشتیبان خودکار درون مرورگر بازگردانی شود؟ داده‌های فعلی جایگزین می‌شوند.', 'بازگردانی', true).then(ok => ok && safe(async () => {
+    const snap = DB.getAutoSnapshot && DB.getAutoSnapshot();
+    if (!snap || !snap.data) throw new Error('Snapshot خودکاری موجود نیست');
+    await DB.recoverWithLock(snap.data);
+    toast('Snapshot خودکار بازگردانی شد'); render();
+  })),
   'clear-quarantine': () => UI.confirm('پاک‌سازی قرنطینه', 'آیا از پاک‌سازی لیست رکوردهای قرنطینه مطمئن هستید؟ پیشنهاد می‌شود ابتدا خروجی بگیرید.', 'پاک‌سازی', true).then(ok => ok && safe(async () => { await DB.clearQuarantine(); toast('پاک شد'); render(); })),
   'exp-rep': el => expRep(el.dataset.kind),
   'rep-preset': el => {
@@ -1174,7 +1190,16 @@ const SUBMITS = {
     const ad = Calc.parseMoney(v.alertDays), dp = Calc.parseMoney(v.dropPct);
     // P2-9: بازه‌های همساز با DB.validate
     if (!(ad >= 0 && ad <= 3650) || !(dp >= 0 && dp <= 100)) throw new Error('مقادیر هشدار نامعتبر است (روز: ۰ تا ۳۶۵۰، درصد: ۰ تا ۱۰۰)');
-    await DB.commitWithLock(s => Object.assign(s.settings, { name: APP_NAME, unit: v.unit, alertDays: ad, dropPct: dp, allowOverdraft: v.allowOverdraft === 'true' }));
+    const curUnit = DB.get().settings.unit || 'تومان';
+    if (v.unit !== curUnit && DB.convertCurrencyUnit) {
+      try { DB.saveAutoSnapshot(DB.get()); } catch (_) {}
+    }
+    await DB.commitWithLock(s => {
+      if (v.unit !== (s.settings.unit || 'تومان') && DB.convertCurrencyUnit) {
+        DB.convertCurrencyUnit(s, s.settings.unit || 'تومان', v.unit);
+      }
+      Object.assign(s.settings, { name: APP_NAME, unit: v.unit, alertDays: ad, dropPct: dp, allowOverdraft: v.allowOverdraft === 'true' });
+    });
     render(); toast('ذخیره شد');
   }),
   'add-contract': f => safe(async () => {
@@ -1228,7 +1253,7 @@ const SUBMITS = {
     const limit = Calc.parseMoney(v.limit);
     if (!cat || ['__proto__','constructor','prototype'].includes(cat)) throw new Error('دسته هزینه نامعتبر است');
     if (!Number.isSafeInteger(limit) || limit <= 0) throw new Error('سقف بودجه باید عدد صحیح مثبت باشد');
-    await DB.commitWithLock(s => { s.budgets = s.budgets && typeof s.budgets === 'object' ? s.budgets : {}; s.budgets[cat] = limit; });
+    await DB.commitWithLock(s => { s.budgets = s.budgets && typeof s.budgets === 'object' ? s.budgets : {}; s.budgets[cat] = limit; pushAudit(s, 'budget_set', cat + ': ' + limit); });
     toast('بودجه ذخیره شد'); render();
   }),
   'add-recurring': f => safe(async () => {
@@ -1252,12 +1277,25 @@ const SUBMITS = {
     const title = String(v.title || '').trim();
     const target = Calc.parseMoney(v.target);
     const saved = v.saved && String(v.saved).trim() ? Calc.parseMoney(v.saved) : 0;
+    const accountId = String(v.accountId || '').trim();
     if (!title) throw new Error('عنوان هدف الزامی است');
     if (!Number.isSafeInteger(target) || target <= 0) throw new Error('مبلغ هدف باید عدد صحیح مثبت باشد');
-    if (!Number.isSafeInteger(saved) || saved < 0) throw new Error('موجودی فعلی نامعتبر است');
+    if (!Number.isSafeInteger(saved) || saved < 0) throw new Error('موجودی اولیه نامعتبر است');
+    if (saved > 0 && !accountId) throw new Error('برای ثبت موجودی اولیه پس‌انداز، باید حساب منبع را انتخاب کنید.');
     await DB.commitWithLock(s => {
       s.goals = Array.isArray(s.goals) ? s.goals : [];
-      s.goals.push({ id: DB.uid(), title, target, saved, createdAt: new Date().toISOString() });
+      const gid = DB.uid();
+      if (saved > 0) {
+        Accounts.assertActive(s, accountId);
+        const seq = DB.nextSeq ? DB.nextSeq(s) : (s.seq = (s.seq || 0) + 1);
+        s.transactions.push({
+          id: DB.uid(), type: 'withdraw', title: 'موجودی اولیه پس‌انداز: ' + title,
+          amount: saved, date: Calc.todayIso(), accountId, toAccountId: '',
+          category: 'پس‌انداز', ref: '', goalOf: gid, seq, createdAt: new Date().toISOString()
+        });
+      }
+      s.goals.push({ id: gid, title, target, saved, createdAt: new Date().toISOString() });
+      pushAudit(s, 'goal_add', title + (saved > 0 ? ' (اولیه: ' + saved + ')' : ''));
     });
     toast('هدف پس‌انداز افزوده شد'); render();
   })
@@ -1279,8 +1317,16 @@ document.addEventListener('submit', e => {
   const f = e.target.closest('form[data-submit]');
   if (!f) return;
   e.preventDefault();
+  if (f.dataset.busy === '1') return;
   const fn = SUBMITS[f.dataset.submit];
-  if (fn) fn(f, e);
+  if (!fn) return;
+  f.dataset.busy = '1';
+  const btns = [...f.querySelectorAll('button[type="submit"]')];
+  btns.forEach(b => { b.disabled = true; });
+  Promise.resolve().then(() => fn(f, e)).finally(() => {
+    delete f.dataset.busy;
+    btns.forEach(b => { if (b.isConnected) b.disabled = false; });
+  });
 });
 document.addEventListener('change', e => {
   const el = e.target.closest('[data-change]');
@@ -1452,6 +1498,10 @@ try { if (navigator.storage && navigator.storage.persist) navigator.storage.pers
 
 /* ثبت Service Worker با اعلان «نسخه جدید آماده است» (P2-11) */
 try {
+  /* همگام‌سازی خودکار از IndexedDB در صورت وجود نسخه جدیدتر */
+  if (DB.restoreFromIDBIfNewer) {
+    DB.restoreFromIDBIfNewer().then(updated => { if (updated && !(getPinRecord() && !pinUnlocked)) { render(); toast('اطلاعات جدیدتر از IndexedDB بازیابی شد'); } });
+  }
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     navigator.serviceWorker.register('./sw.js').then(reg => {
       if (reg.waiting) { swWaiting = reg.waiting; render({ preserveForms: true }); }

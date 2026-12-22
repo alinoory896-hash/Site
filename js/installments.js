@@ -79,29 +79,36 @@ const Inst = (() => {
       throw new Error('تاریخ پرداخت نمی‌تواند قبل از تاریخ شروع قرارداد باشد.');
     }
     if (c.direction === 'pay') Accounts.assertCanDebit(accountId, amount, date);
-    const txId = DB.uid();
+    const payGroupId = DB.uid();
+    const txType = c.direction === 'receive' ? 'installment_in' : 'installment_out';
     let left = amount;
+    const allocs = [];
     // مرتب‌سازی بر اساس قدیمی‌ترین سررسید (due) سپس شماره قسط (n)
     const ordered = c.installments.slice().sort((a, b) => String(a.due || '').localeCompare(String(b.due || '')) || a.n - b.n);
     for (const i of ordered) {
       if (only && i.n !== only) continue;
       const take = Math.min(left, rem(i));
       if (take <= 0) continue;
-      i.payments.push({ id: DB.uid(), date, amount: take, txId });
+      const txId = DB.uid();
+      allocs.push({ i, take, txId });
       left -= take;
     }
     if (left > 0) throw new Error('مبلغ بیشتر از مانده قابل پرداخت است');
-    s.transactions.push({
-      id: txId,
-      seq: DB.nextSeq(s),
-      createdAt: new Date().toISOString(),
-      type: c.direction === 'receive' ? 'installment_in' : 'installment_out',
-      title: 'قسط ' + c.title,
-      amount, date, accountId,
-      category: 'اقساط',
-      ref: '',
-      demo: !!c.demo
-    });
+    // هر تخصیص قسط تراکنش یک‌به یک (1:1) خود را با payGroupId مشترک دارد تا ابطال تکی هرگز مغایرت ایجاد نکند
+    for (const { i, take, txId } of allocs) {
+      i.payments.push({ id: DB.uid(), date, amount: take, txId, payGroupId });
+      s.transactions.push({
+        id: txId,
+        seq: DB.nextSeq(s),
+        createdAt: new Date().toISOString(),
+        type: txType,
+        title: 'قسط ' + c.title + ' (قسط ' + i.n + ')',
+        amount: take, date, accountId,
+        category: 'اقساط',
+        ref: '',
+        payGroupId
+      });
+    }
     syncStatus(c);
   }
 
@@ -124,15 +131,15 @@ const Inst = (() => {
         accountId: p.prepayAccountId,
         category: 'اقساط',
         ref: '',
-        prepayOf: c.id,
-        demo: !!c.demo
+        prepayOf: c.id
       });
       c.prepayRegistered = true;
     }
     syncStatus(c);
+    if (DB.pushAudit) DB.pushAudit(s, 'inst_create', c.title + ' (' + c.total + ')');
   });
 
-  const pay = (cid, amount, accId, date, only) => DB.commitWithLock(s => applyPay(s, find(s, cid), amount, accId, date, only));
+  const pay = (cid, amount, accId, date, only) => DB.commitWithLock(s => { const c = find(s, cid); applyPay(s, c, amount, accId, date, only); if (DB.pushAudit) DB.pushAudit(s, 'inst_pay', c.title + (only ? ' قسط ' + only : '') + ': ' + amount); });
 
   const penalty = (cid, n, amt) => DB.commitWithLock(s => {
     if (!(Number.isSafeInteger(amt) && amt > 0)) throw new Error('مبلغ جریمه نامعتبر است');
@@ -142,6 +149,7 @@ const Inst = (() => {
     inst.penalty = (inst.penalty || 0) + amt;
     if (!Number.isSafeInteger(inst.penalty)) throw new Error('مبلغ جریمه از محدوده عدد صحیح امن خارج می‌شود');
     syncStatus(c);
+    if (DB.pushAudit) DB.pushAudit(s, 'inst_penalty', c.title + ' قسط ' + n + ': ' + amt);
   });
 
   const setDue = (cid, n, iso) => DB.commitWithLock(s => {
@@ -150,6 +158,7 @@ const Inst = (() => {
     const inst = c.installments.find(i => i.n === n);
     if (!inst) throw new Error('قسط موردنظر یافت نشد');
     inst.due = iso;
+    if (DB.pushAudit) DB.pushAudit(s, 'inst_due', c.title + ' قسط ' + n + ' -> ' + iso);
   });
 
   /* لغو قسط: مانده قسط صفر می‌شود (جمع اقساط فعال در sumC به‌صورت پویا کاهش می‌یابد) */
@@ -160,6 +169,7 @@ const Inst = (() => {
     if (paid(i) > 0) throw new Error('قسط دارای پرداخت قابل لغو نیست');
     i.cancelled = true;
     syncStatus(c);
+    if (DB.pushAudit) DB.pushAudit(s, 'inst_cancel', c.title + ' قسط ' + n);
   });
 
   function voidPay(cid, instN, payId, reason) {
@@ -170,14 +180,29 @@ const Inst = (() => {
       const p = (inst.payments || []).find(x => x.id === payId);
       if (!p) throw new Error('پرداخت یافت نشد');
       if (p.voidedAt) throw new Error('این پرداخت قبلاً ابطال شده است');
-      p.voidedAt = Calc.todayIso();
-      p.voidReason = Calc.trimLimit(reason || 'ابطال توسط کاربر', 200);
+      const vDate = Calc.todayIso();
+      const vReason = Calc.trimLimit(reason || 'ابطال توسط کاربر', 200);
+      // سازگاری با بکاپ‌های قدیمی: اگر چند پرداخت به یک txId مشترک وصل بودند، همه اتمیک باطل می‌شوند
+      const shared = [];
+      for (const it of (c.installments || [])) {
+        for (const pay of (it.payments || [])) {
+          if (pay && !pay.voidedAt && p.txId && pay.txId === p.txId) shared.push({ it, pay });
+        }
+      }
+      if (!shared.length) shared.push({ it: inst, pay: p });
+      const groupReason = shared.length > 1 ? Calc.trimLimit(vReason + ' (ابطال گروهی پرداخت مشترک)', 200) : vReason;
+      for (const { pay } of shared) {
+        pay.voidedAt = vDate;
+        pay.voidReason = groupReason;
+      }
       const tx = s.transactions.find(t => t.id === p.txId);
       if (tx && !tx.voidedAt) {
-        tx.voidedAt = p.voidedAt;
-        tx.voidReason = p.voidReason;
+        tx.voidedAt = vDate;
+        tx.voidReason = groupReason;
       }
       syncStatus(c);
+      const voidSum = shared.reduce((a, x) => a + (x.pay.amount || 0), 0);
+      if (DB.pushAudit) DB.pushAudit(s, 'inst_void_pay', c.title + ' قسط ' + instN + (shared.length > 1 ? ' (گروهی ' + shared.length + ' قسط)' : '') + ': ' + voidSum);
     });
   }
 
@@ -188,6 +213,7 @@ const Inst = (() => {
       if (fields.party != null) c.party = Calc.trimLimit(fields.party, 120);
       if (fields.number != null) c.number = Calc.trimLimit(fields.number, 80);
       if (fields.notes != null) c.notes = Calc.trimLimit(fields.notes, 300);
+      if (DB.pushAudit) DB.pushAudit(s, 'inst_update', c.title);
     });
   }
 
@@ -213,11 +239,11 @@ const Inst = (() => {
         accountId,
         category: 'اقساط',
         ref: '',
-        prepayOf: c.id,
-        demo: !!c.demo
+        prepayOf: c.id
       });
       c.prepayRegistered = true;
       syncStatus(c);
+      if (DB.pushAudit) DB.pushAudit(s, 'inst_register_prepay', c.title + ': ' + c.prepay);
     });
   }
 
@@ -252,8 +278,7 @@ const Inst = (() => {
             accountId: accId,
             category: 'اقساط',
             ref: '',
-            prepayOf: c.id,
-            demo: !!c.demo
+            prepayOf: c.id
           });
           remToPay -= prePayAmt;
         }
@@ -265,6 +290,7 @@ const Inst = (() => {
         if (!Number.isSafeInteger(i.discount)) throw new Error('تخفیف از محدوده عدد صحیح امن خارج می‌شود');
       });
       syncStatus(c);
+      if (DB.pushAudit) DB.pushAudit(s, 'inst_settle', c.title + ' (تخفیف: ' + discount + ')');
     });
   }
 
@@ -278,6 +304,7 @@ const Inst = (() => {
       }
     });
     s.contracts = s.contracts.filter(x => x.id !== cid);
+    if (DB.pushAudit) DB.pushAudit(s, 'inst_remove', c.title);
   });
 
   /* P0-3: پس از ابطال پیش‌پرداخت، prepayRegistered = false می‌شود */
@@ -290,6 +317,7 @@ const Inst = (() => {
       tx.voidReason = Calc.trimLimit(reason || 'ابطال پیش‌پرداخت', 200);
       c.prepayRegistered = false;
       syncStatus(c);
+      if (DB.pushAudit) DB.pushAudit(s, 'inst_void_prepay', c.title);
     });
   }
 

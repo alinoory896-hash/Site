@@ -26,7 +26,7 @@ const Cal = (() => {
     if (!['income','expense'].includes(kind)) throw new Error('نوع برنامه مالی نامعتبر است');
     if (!(Number.isSafeInteger(amount) && amount > 0)) throw new Error('مبلغ نامعتبر است');
     if (!Calc.isValidIso(date)) throw new Error('تاریخ شمسی نامعتبر است');
-    return DB.commitWithLock(s => s.planned.push({ id: DB.uid(), kind, title: clean, amount, date, done: false }));
+    return DB.commitWithLock(s => { s.planned.push({ id: DB.uid(), kind, title: clean, amount, date, done: false }); if (DB.pushAudit) DB.pushAudit(s, 'plan_add', clean + ' (' + amount + ')'); });
   }
   /* تحقق مورد برنامه‌ریزی‌شده: علامت done و تراکنش واقعی در یک عملیات اتمیک */
   function realize(id, accountId) {
@@ -45,11 +45,11 @@ const Cal = (() => {
         date: p.date,
         accountId,
         category: 'برنامه‌ریزی‌شده',
-        ref: '',
-        demo: !!p.demo
+        ref: ''
       });
+      if (DB.pushAudit) DB.pushAudit(s, 'plan_realize', p.title + ' (' + p.amount + ')');
     });
   }
-  const removePlanned = id => DB.commitWithLock(s => { s.planned = s.planned.filter(p => p.id !== id); });
+  const removePlanned = id => DB.commitWithLock(s => { const p = s.planned.find(x => x.id === id); s.planned = s.planned.filter(x => x.id !== id); if (p && DB.pushAudit) DB.pushAudit(s, 'plan_del', p.title); });
   return { MN, KIND, monthDays, grid, all, addPlanned, realize, removePlanned };
 })();
