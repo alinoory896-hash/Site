@@ -20,18 +20,20 @@ test('جریان کامل: ساخت حساب، ثبت تراکنش، ابطال 
   await page.click('form[data-submit="add-acc"] button[type="submit"]');
   await expect(page.locator('table')).toContainText('بانک تست');
 
-  // ثبت تراکنش هزینه
+  // ثبت تراکنش هزینه از دسترسی سریع
+  await page.click('#fab');
+  await page.click('button[data-q="expense"]');
+  await page.fill('.ov form input[name="title"]', 'خرید آزمایشی');
+  await page.fill('.ov form input[name="amount"]', '200000');
+  await page.click('.ov form button[type="submit"]');
   await page.click('a[data-id="transactions"]');
-  await page.fill('form[data-submit="add-tx"] input[name="title"]', 'خرید آزمایشی');
-  await page.fill('form[data-submit="add-tx"] input[name="amount"]', '200000');
-  await page.click('form[data-submit="add-tx"] button[type="submit"]');
-  await expect(page.locator('table')).toContainText('خرید آزمایشی');
+  await expect(page.locator('#view')).toContainText('200٬000');
 
-  // ابطال نرم تراکنش
+  // بازکردن ردیف کشویی و حذف نرم تراکنش
+  await page.click('.tx-item summary');
   await page.click('button[data-action="void-tx"]');
   await page.click('.ov button[data-ok]');
-  await page.click('.ov form button[type="submit"]');
-  await expect(page.locator('#toast')).toContainText('ابطال');
+  await expect(page.locator('#toast')).toContainText('حذف شد');
 
   // بررسی دسترس‌پذیری پایه با axe-core
   const results = await new AxeBuilder({ page }).analyze();
