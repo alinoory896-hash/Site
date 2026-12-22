@@ -1,4 +1,4 @@
-/* تست‌های ویژگی‌های نسخه v21: بودجه ماهانه، تراکنش دوره‌ای، اهداف پس‌انداز، یادآوری بدهی و بهبودهای فیلتر/نمودار */
+/* تست‌های ویژگی‌های نسخه v26: بودجه ماهانه، تراکنش دوره‌ای، اهداف پس‌انداز، یادآوری بدهی و بهبودهای فیلتر/نمودار */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -147,9 +147,9 @@ test('P8-6: فیلتر حساب، مرتب‌سازی، انتخابگر شمس�
   assert.match(appSrc, /<title>هزینه \$\{esc\(x\.k\)\}: \$\{Calc\.fmt\(x\.e\)\}<\/title>/);
 });
 
-test('P8-7: نسخه sw.js برابر v21 است و CSS جدید اضافه شده', () => {
-  assert.match(swSrc, /Service Worker نسخه‌دار v21/);
-  assert.match(swSrc, /CACHE_PREFIX \+ 'v21'/);
+test('P8-7: نسخه sw.js برابر v26 است و CSS جدید اضافه شده', () => {
+  assert.match(swSrc, /Service Worker نسخه‌دار v26/);
+  assert.match(swSrc, /CACHE_PREFIX \+ 'v26'/);
   assert.match(cssSrc, /\.budget-progress/);
   assert.match(cssSrc, /\.goal-item/);
   assert.match(cssSrc, /\.rec-item/);
@@ -235,6 +235,79 @@ test('P8-14: همه فراخوانی‌های Accounts.assertActive دو آرگ�
   assert.strictEqual(sAcc.assertActive(sDB.get(), accId).id, accId);
   assert.throws(() => sAcc.assertActive(accId), /حساب انتخاب نشده است/);
   assert.match(cssSrc, /\.goal-actions button\.p\{padding:6px 11px/);
+});
+
+test('P8-15: ایجاد هدف با موجودی اولیه > ۰ نیازمند حساب منبع است و تراکنش پشتیبان goalOf می‌سازد', () => {
+  assert.match(appSrc, /name="accountId"/);
+  assert.match(appSrc, /برای ثبت موجودی اولیه پس‌انداز، باید حساب منبع را انتخاب کنید/);
+  assert.match(appSrc, /موجودی اولیه پس‌انداز: '/);
+});
+
+test('P8-16: عملیات بودجه، دوره‌ای و اهداف پس‌انداز در audit ثبت می‌شوند', () => {
+  assert.match(appSrc, /function pushAudit\(/);
+  assert.match(appSrc, /pushAudit\(s, 'budget_set'/);
+  assert.match(appSrc, /pushAudit\(s, 'budget_del'/);
+  assert.match(appSrc, /pushAudit\(s, 'recurring_record'/);
+  assert.match(appSrc, /pushAudit\(s, 'goal_add'/);
+  assert.match(appSrc, /pushAudit\(s, 'goal_del'/);
+});
+
+test('P8-17: محافظت در برابر ثبت دوباره فرم‌ها (data-busy) و اعتبارسنجی ISO در budgetSummary', () => {
+  assert.match(appSrc, /f\.dataset\.busy === '1'/);
+  assert.match(appSrc, /!Calc\.isValidIso\(t\.date\)/);
+});
+
+test('P8-18: DB.pushAudit سقف ۵۰۰ رکورد و برش طول رشته را رعایت می‌کند', () => {
+  const s = { audit: [] };
+  for (let i = 0; i < 510; i++) DB.pushAudit(s, 'a'.repeat(80), 'd'.repeat(250));
+  assert.strictEqual(s.audit.length, 500);
+  assert.strictEqual(s.audit[0].action.length, 60);
+  assert.strictEqual(s.audit[0].detail.length, 200);
+});
+
+test('P8-19: ماژول‌های Capital و Cal و Cats تغییرات را در audit ثبت می‌کنند و Cats نوع نامعتبر را رد می‌کند', () => {
+  const sctx = makeSandbox();
+  vm.runInContext(read('js/accounts.js'), sctx, { filename: 'js/accounts.js' });
+  vm.runInContext(read('js/installments.js'), sctx, { filename: 'js/installments.js' });
+  vm.runInContext(read('js/debts.js'), sctx, { filename: 'js/debts.js' });
+  vm.runInContext(read('js/capital.js'), sctx, { filename: 'js/capital.js' });
+  vm.runInContext(read('js/calendar.js'), sctx, { filename: 'js/calendar.js' });
+  vm.runInContext(read('js/categories.js'), sctx, { filename: 'js/categories.js' });
+  const sDB = vm.runInContext('DB', sctx);
+  const sCap = vm.runInContext('Capital', sctx);
+  const sCal = vm.runInContext('Cal', sctx);
+  const sCats = vm.runInContext('Cats', sctx);
+  sCap.addAsset('طلا', 'gold', 1000, 1200, '2026-04-01', '');
+  const aid = sDB.get().assets[0].id;
+  sCap.setValue(aid, 1500);
+  sCap.removeAsset(aid);
+  sCal.addPlanned('expense', 'قبض', 500, '2026-04-05');
+  sCal.removePlanned(sDB.get().planned[0].id);
+  sCats.add('expense', 'دسته تست');
+  sCats.remove('expense', 'دسته تست');
+  assert.throws(() => sCats.add('invalid', 'x'), /نامعتبر/);
+  const actions = sDB.get().audit.map(x => x.action);
+  for (const k of ['asset_add', 'asset_val', 'asset_del', 'plan_add', 'plan_del', 'cat_add', 'cat_del']) {
+    assert.ok(actions.includes(k), 'رویداد audit گمشده: ' + k);
+  }
+});
+
+test('P8-20: js/calendar.js فاقد فیلد قدیمی demo است', () => {
+  const calSrc = read('js/calendar.js');
+  assert.ok(!calSrc.includes('p.demo'), 'فیلد قدیمی demo در calendar.js نباید باقی بماند');
+});
+
+test('P8-21: ماژول installments رویدادهای اصلی را در audit ثبت می‌کند و فیلد قدیمی demo حذف شده', () => {
+  const instSrc = read('js/installments.js');
+  assert.ok(!instSrc.includes('c.demo'), 'فیلد قدیمی demo در installments.js نباید باقی بماند');
+  for (const k of ['inst_create', 'inst_pay', 'inst_penalty', 'inst_due', 'inst_cancel', 'inst_void_pay', 'inst_update', 'inst_register_prepay', 'inst_settle', 'inst_remove', 'inst_void_prepay']) {
+    assert.ok(instSrc.includes("'" + k + "'"), 'رویداد audit گمشده در installments.js: ' + k);
+  }
+});
+
+test('P8-22: backup.js پس از بازیابی موفق، رویداد backup_import را در audit ثبت می‌کند', () => {
+  const bkSrc = read('js/backup.js');
+  assert.match(bkSrc, /DB\.log\('backup_import'/);
 });
 
 console.log(`\nنتیجه: ${pass} موفق، ${fail} ناموفق`);
