@@ -90,6 +90,8 @@ const Debts = (() => {
     const before = `${d.party}/${d.total}/${d.due || ''}`;
     d.party = cleanParty;
     d.total = p.total;
+    const cash = d.cashTxId && s.transactions.find(t => t.id === d.cashTxId && !t.voidedAt);
+    if (cash) cash.amount = p.total;
     d.due = p.due || '';
     if (p.notes != null) d.notes = Calc.trimLimit(p.notes, 300);
     d.updatedAt = new Date().toISOString();

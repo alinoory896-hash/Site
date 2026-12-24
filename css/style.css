@@ -247,3 +247,28 @@ body[data-scroll-lock]{overflow:hidden;touch-action:none}
 /* ===== Inline Modal Validation Error (v20) ===== */
 .ask-error{margin-top:8px;padding:8px 12px;border-radius:10px;border:1px solid var(--bad);background:rgba(185,28,28,.08);color:var(--bad);font-size:13px;font-weight:600}
 .pk [aria-invalid="true"]{border-color:var(--bad)!important;outline-color:var(--bad)}
+
+.search-clear[hidden]{display:none}
+#view button{min-height:36px}
+#view .cat-rm{min-width:36px}
+.k-rec-income{background:var(--ok)}
+.k-rec-expense{background:var(--bad)}
+
+/* بازطراحی v33 */
+h1.pt:focus{outline:none}
+.tx-sum{gap:8px}
+.tx-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:start}
+.tx-title small{display:block;opacity:.75;font-size:12px}
+details.box{margin-block:10px}
+details.box>summary{cursor:pointer;padding:14px 16px;border:1px solid rgba(128,128,128,.35);border-radius:14px;font-weight:700}
+details.box[open]>summary{margin-bottom:10px}
+#view small,#view .info-note{font-size:13px}
+@media(min-width:900px){#view .grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}details.box>.card form.f{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}}
+
+.tx-sum{flex-wrap:wrap}
+.tx-sum .tx-title{order:-1;flex-basis:100%}
+
+#view .step-off{display:none}
+
+/* دکمه شناور در دسکتاپ ستون خودش را دارد */
+@media(min-width:801px){main{padding-left:100px}}

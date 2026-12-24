@@ -43,7 +43,7 @@ const Rep = (() => {
   }
 
   function debtRep(F, kind) {
-    const rows = Debts.all(kind).filter(d => pOk(F, d.party) && sOk(F, Debts.status(d)) && (!d.due || inR(d.due, F))).map(d => [d.party, d.total, Debts.paid(d), Debts.rem(d), d.due ? Calc.isoToJ(d.due) : '—', Debts.status(d)]);
+    const rows = Debts.all(kind).filter(d => pOk(F, d.party) && sOk(F, Debts.status(d).replace('پرداخت/وصول', 'پرداخت').replace('وصول', 'پرداخت')) && (!d.due || inR(d.due, F))).map(d => [d.party, d.total, Debts.paid(d), Debts.rem(d), d.due ? Calc.isoToJ(d.due) : '—', Debts.status(d)]);
     return { title: LIST[kind], cols: ['طرف حساب', 'مبلغ کل', kind === 'recv' ? 'دریافت‌شده' : 'پرداخت‌شده', 'مانده', 'سررسید', 'وضعیت'], rows, foot: foot(rows, 6, [1, 2, 3]) };
   }
 

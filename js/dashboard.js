@@ -2,7 +2,7 @@
 const Dash = (() => {
   function stats() {
     const s = DB.get(), cur = Calc.monthKey(Calc.todayIso());
-    const active = Calc.activeTx(s.transactions);
+    const active = Calc.activeTx(s.transactions).filter(t => t.date <= Calc.todayIso());
     const sum = (type, m) => active.filter(t => t.type === type && (!m || Calc.monthKey(t.date) === m)).reduce((a, t) => a + t.amount, 0);
     const capital = s.accounts.reduce((a, x) => a + Accounts.balance(x), 0);
     const inc = sum('income'), exp = sum('expense'), mi = sum('income', cur), me = sum('expense', cur);
@@ -11,7 +11,7 @@ const Dash = (() => {
     return { ...k, nw: Capital.summary(), capital, inc, exp, net: inc - exp, mi, me, mnet: mi - me, realizedProfit };
   }
   function monthly(n) {
-    const active = Calc.activeTx(DB.get().transactions);
+    const active = Calc.activeTx(DB.get().transactions).filter(t => t.date <= Calc.todayIso());
     const keys = [...new Set(active.map(t => Calc.monthKey(t.date)))].sort().slice(-n);
     return keys.map(k => ({
       k,
@@ -21,7 +21,7 @@ const Dash = (() => {
   }
   /* مقایسه ماه جاری با ماه قبل */
   function compare() {
-    const active = Calc.activeTx(DB.get().transactions);
+    const active = Calc.activeTx(DB.get().transactions).filter(t => t.date <= Calc.todayIso());
     const cur = Calc.monthKey(Calc.todayIso()), [y, m] = cur.split('/').map(Number);
     const prev = m === 1 ? (y - 1) + '/12' : y + '/' + String(m - 1).padStart(2, '0');
     const sum = (type, k) => active.filter(t => t.type === type && Calc.monthKey(t.date) === k).reduce((a, t) => a + t.amount, 0);

@@ -51,7 +51,7 @@ const Backup = (() => {
 
   /* P3-5: رمزنگاری و رمزگشایی اختیاری پشتیبان با Web Crypto (AES-GCM + PBKDF2) */
   async function encryptText(text, password) {
-    if (!password || password.length < 4) throw new Error('رمز عبور باید حداقل ۴ کاراکتر باشد');
+    if (!password || password.length < 8) throw new Error('رمز عبور باید حداقل ۸ کاراکتر باشد');
     if (typeof crypto === 'undefined' || !crypto.subtle) throw new Error('مرورگر از رمزنگاری Web Crypto پشتیبانی نمی‌کند');
     const enc = new TextEncoder();
     const salt = crypto.getRandomValues(new Uint8Array(16));
@@ -85,6 +85,8 @@ const Backup = (() => {
     const raw = JSON.stringify(buildBackupEnvelope(DB.get()));
     const enc = await encryptText(raw, password);
     dl('capital-backup-enc-' + Calc.todayIso() + '.json', enc, 'application/json');
+    const info = DB.recoveryInfo();
+    if (!info.writeLocked && !info.storageUnavailable) await DB.commitWithLock(s => { s.settings.lastBackupAt = new Date().toISOString(); });
   };
 
   const importJSON = async (file, password, preReadText) => {

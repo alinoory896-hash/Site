@@ -27,13 +27,13 @@ test('جریان کامل: ساخت حساب، ثبت تراکنش، ابطال 
   await page.fill('.ov form input[name="amount"]', '200000');
   await page.click('.ov form button[type="submit"]');
   await page.click('a[data-id="transactions"]');
-  await expect(page.locator('#view')).toContainText('200٬000');
+  await expect(page.locator('#view')).toContainText('۲۰۰٬۰۰۰');
 
   // بازکردن ردیف کشویی و حذف نرم تراکنش
   await page.click('.tx-item summary');
   await page.click('button[data-action="void-tx"]');
   await page.click('.ov button[data-ok]');
-  await expect(page.locator('#toast')).toContainText('حذف شد');
+  await expect(page.locator('#toast')).toContainText('ابطال شد');
 
   // بررسی دسترس‌پذیری پایه با axe-core
   const results = await new AxeBuilder({ page }).analyze();

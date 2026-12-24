@@ -2,6 +2,106 @@
    پشتیبانی چندتب با revision + storage event / BroadcastChannel
    اعتبارسنجی کامل schema نسخه ۳ هنگام load، checkRemote و replace
 */
+/* فشرده‌سازی LZW برای داده‌های بزرگ؛ داده کوچک و قدیمی همان JSON ساده می‌ماند */
+const PACK_TAG = 'Z1:', PACK_LIMIT = 55000;
+function unpack(raw) {
+  if (!raw || !raw.startsWith(PACK_TAG)) return raw;
+  try {
+    let table = new Map(), next = 256, prev = null; const out = [];
+    for (let i = PACK_TAG.length; i < raw.length; i++) {
+      const code = raw.charCodeAt(i);
+      const entry = code < 256 ? String.fromCharCode(code) : table.has(code) ? table.get(code) : prev + prev[0];
+      out.push(entry);
+      if (prev !== null) table.set(next++, prev + entry[0]);
+      prev = entry;
+      if (next === PACK_LIMIT - 1) { table = new Map(); next = 256; prev = null; }
+    }
+    return decodeURIComponent(escape(out.join('')));
+  } catch (_) { return raw; }
+}
+function pack(text, min = 500000) {
+  if (text.length < min) return text;
+  const bytes = unescape(encodeURIComponent(text));
+  let table = new Map(), next = 256, w = bytes.charCodeAt(0); const out = [PACK_TAG];
+  for (let i = 1; i < bytes.length; i++) {
+    const c = bytes.charCodeAt(i), k = w * 256 + c, hit = table.get(k);
+    if (hit !== undefined) { w = hit; continue; }
+    out.push(String.fromCharCode(w)); table.set(k, next++); w = c;
+    if (next === PACK_LIMIT) { table = new Map(); next = 256; }
+  }
+  out.push(String.fromCharCode(w));
+  const packed = out.join('');
+  return unpack(packed) === text ? packed : text;
+}
+
+/* رمزنگاری داده در حالت ذخیره: AES-GCM با کلید PBKDF2. متن باز فقط در حافظه می‌ماند. */
+const Vault = (() => {
+  const TAG = 'E1:', cache = new Map();
+  let key = null, salt = null, pending = Promise.resolve(), failed = null;
+  const b64 = u => { let s = ''; for (let i = 0; i < u.length; i += 32768) s += String.fromCharCode.apply(null, u.subarray(i, i + 32768)); return btoa(s); };
+  const un64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+  const sealed = v => !!v && v.startsWith(TAG);
+  const derive = async (pw, s) => crypto.subtle.deriveKey({ name: 'PBKDF2', salt: s, iterations: 310000, hash: 'SHA-256' },
+    await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveKey']), { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  const seal = async (text, k = key, s = salt) => {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, k, new TextEncoder().encode(text));
+    return TAG + [b64(s), b64(iv), b64(new Uint8Array(ct))].join('.');
+  };
+  const open = async (raw, k = key) => {
+    const [, iv, ct] = raw.slice(TAG.length).split('.');
+    return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: un64(iv) }, k, un64(ct)));
+  };
+  const get = k => { const raw = localStorage.getItem(k); return sealed(raw) ? (key && cache.has(k) ? cache.get(k) : null) : raw; };
+  const set = (k, v) => {
+    if (!key) {
+      if (sealed(localStorage.getItem(k))) throw new Error('داده رمزنگاری شده است؛ ابتدا قفل را باز کنید');
+      localStorage.setItem(k, v); return;
+    }
+    cache.set(k, v);
+    pending = pending.then(async () => localStorage.setItem(k, await seal(v))).catch(e => { failed = e; });
+  };
+  const refresh = async () => {
+    if (!key) return;
+    await pending;
+    for (const k of [...cache.keys()]) {
+      const raw = localStorage.getItem(k);
+      if (!sealed(raw)) { if (raw !== null) { key = null; cache.clear(); return; } cache.delete(k); continue; }
+      try { cache.set(k, await open(raw)); } catch (_) { key = null; cache.clear(); if (typeof location !== 'undefined') location.reload(); throw new Error('رمز داده تغییر کرده است'); }
+    }
+  };
+  const flush = async () => { await pending; if (failed) { const e = failed; failed = null; await refresh(); throw e; } };
+  const unlock = async (pw, keys) => {
+    const raw = localStorage.getItem(keys[0]), s = un64(raw.slice(TAG.length).split('.')[0]), k = await derive(pw, s);
+    cache.set(keys[0], await open(raw, k));
+    for (const n of keys.slice(1)) { const v = localStorage.getItem(n); if (sealed(v)) { try { cache.set(n, await open(v, k)); } catch (_) {} } }
+    key = k; salt = s;
+  };
+  const enable = async (pw, keys) => {
+    if (typeof pw !== 'string' || pw.length < 8) throw new Error('رمز باید حداقل ۸ کاراکتر باشد');
+    const s = crypto.getRandomValues(new Uint8Array(16)), k = await derive(pw, s), ready = [];
+    for (const n of keys) {
+      const v = localStorage.getItem(n);
+      if (v === null) continue;
+      const box = await seal(v, k, s);
+      if (await open(box, k) !== v) throw new Error('آزمون رمزنگاری ناموفق بود؛ چیزی تغییر نکرد');
+      ready.push([n, v, box]);
+    }
+    if (!ready.some(r => r[0] === keys[0])) throw new Error('هنوز داده‌ای برای رمزنگاری وجود ندارد');
+    if (ready.some(r => localStorage.getItem(r[0]) !== r[1])) throw new Error('داده هم‌زمان تغییر کرد؛ دوباره تلاش کنید');
+    ready.forEach(([n, v, box]) => { localStorage.setItem(n, box); cache.set(n, v); });
+    key = k; salt = s;
+  };
+  const disable = async (pw, keys) => {
+    await flush();
+    if (!key) return;
+    if (pw !== null) await open(localStorage.getItem(keys[0]), await derive(pw, salt)).catch(() => { throw new Error('رمز نادرست است'); });
+    cache.forEach((v, n) => localStorage.setItem(n, v));
+    key = null; cache.clear();
+  };
+  return { get, set, refresh, flush, unlock, enable, disable, active: () => !!key, locked: k => !key && sealed(localStorage.getItem(k)) };
+})();
+
 const DB = (() => {
   const KEY = 'capital-manager-v1';
   const SCHEMA_VERSION = 3;
@@ -452,7 +552,7 @@ const DB = (() => {
 
   function loadFromStorage() {
     try {
-      const raw = localStorage.getItem(KEY);
+      const raw = unpack(Vault.get(KEY));
       if (!raw) return empty();
       let parsed;
       try { parsed = JSON.parse(raw); }
@@ -602,7 +702,7 @@ const DB = (() => {
     if (storageUnavailable) throw new Error('فضای ذخیره‌سازی مرورگر در دسترس نیست؛ خروجی پشتیبان بگیرید یا دسترسی مرورگر را فعال کنید.');
     let snap = JSON.stringify(state), oldRev = state.rev || 0, oldKnown = lastKnownRev, remoteLoaded = false;
     try {
-      const raw = localStorage.getItem(KEY);
+      const raw = unpack(Vault.get(KEY));
       if (raw) {
         const latest = JSON.parse(raw);
         if (latest.rev != null && (!Number.isSafeInteger(latest.rev) || latest.rev < 0)) {
@@ -626,7 +726,7 @@ const DB = (() => {
       state.version = SCHEMA_VERSION;
       state.rev = oldRev + 1;
       const serialized = JSON.stringify(state);
-      localStorage.setItem(KEY, serialized);
+      Vault.set(KEY, pack(serialized));
       mirrorIDB(KEY, serialized);
       lastKnownRev = state.rev;
       cacheEpoch++;
@@ -650,7 +750,8 @@ const DB = (() => {
     }
     return fn();
   }
-  function commitWithLock(fn) { return withExclusiveLock(() => commit(fn)); }
+  const locked = work => withExclusiveLock(Vault.active() ? async () => { await Vault.refresh(); const r = work(); await Vault.flush(); return r; } : work);
+  function commitWithLock(fn) { return locked(() => commit(fn)); }
 
   function replace(obj) {
     const preErrs = validate(obj, { strict: true });
@@ -669,12 +770,12 @@ const DB = (() => {
       Object.assign(s, normalized);
     });
   }
-  function replaceWithLock(obj) { return withExclusiveLock(() => replace(obj)); }
+  function replaceWithLock(obj) { return locked(() => replace(obj)); }
 
   function saveAutoSnapshot(obj) {
     try {
       const snapStr = JSON.stringify({ at: new Date().toISOString(), data: obj });
-      localStorage.setItem(AUTOSNAP_KEY, snapStr);
+      Vault.set(AUTOSNAP_KEY, pack(snapStr));
       mirrorIDB(AUTOSNAP_KEY, snapStr);
       return true;
     } catch (_) {
@@ -683,7 +784,7 @@ const DB = (() => {
   }
   function getAutoSnapshot() {
     try {
-      const raw = localStorage.getItem(AUTOSNAP_KEY);
+      const raw = unpack(Vault.get(AUTOSNAP_KEY));
       return raw ? JSON.parse(raw) : null;
     } catch (_) {
       return null;
@@ -698,13 +799,13 @@ const DB = (() => {
     const next = normalize(migrated);
     next.rev = Math.max(Number.isSafeInteger(lastKnownRev) ? lastKnownRev : 0, Number.isSafeInteger(state.rev) ? state.rev : 0) + 1;
     assertReferentialIntegrity(next);
-    assertLedgerBalances(next, null);
+    assertLedgerBalances(next, next);
 
     if (preserveCorrupt && corruptRaw != null) {
       localStorage.setItem(CORRUPT_PREFIX + Date.now(), corruptRaw);
     }
     const serialized = JSON.stringify(next);
-    localStorage.setItem(KEY, serialized);
+    Vault.set(KEY, pack(serialized));
     mirrorIDB(KEY, serialized);
 
     applyInPlace(next);
@@ -724,7 +825,7 @@ const DB = (() => {
     try { return persistReplacement(obj, true); }
     catch (e) { storageFailure = e; throw e; }
   }
-  function recoverWithLock(obj) { return withExclusiveLock(() => recover(obj)); }
+  function recoverWithLock(obj) { return locked(() => recover(obj)); }
   function startFresh() {
     try { return persistReplacement(empty(), true); }
     catch (e) { storageFailure = e; throw e; }
@@ -734,7 +835,7 @@ const DB = (() => {
   /* P1-1: به‌روزرسانی درجا با migrate/quarantine/normalize هنگام تغییر تب دیگر */
   function checkRemote() {
     try {
-      const raw = localStorage.getItem(KEY);
+      const raw = unpack(Vault.get(KEY));
       if (!raw) return false;
       let parsed;
       try { parsed = JSON.parse(raw); }
@@ -774,13 +875,13 @@ const DB = (() => {
 
   if (typeof window !== 'undefined') {
     window.addEventListener('storage', e => {
-      if (e.key === KEY && e.newValue) checkRemote();
+      if (e.key === KEY && e.newValue) Vault.refresh().then(checkRemote).catch(() => {});
     });
     try {
       if (typeof BroadcastChannel !== 'undefined') {
         const bc = new BroadcastChannel('capital-manager');
         bc.onmessage = msg => {
-          if (msg.data && msg.data.type === 'state-changed') checkRemote();
+          if (msg.data && msg.data.type === 'state-changed') Vault.refresh().then(checkRemote).catch(() => {});
         };
       }
     } catch (_) {}
@@ -835,7 +936,8 @@ const DB = (() => {
 
   /* P1-8: تخمین مصرف فضای localStorage برای هشدار ظرفیت (۷۰٪) */
   function idbAvailable() {
-    try { return typeof IDBStore !== 'undefined' && IDBStore && IDBStore.isSupported(); } catch (_) { return false; }
+    try { if (Vault.active() || Vault.locked(KEY)) return false;
+      return typeof IDBStore !== 'undefined' && IDBStore && IDBStore.isSupported(); } catch (_) { return false; }
   }
   function mirrorIDB(k, serialized) {
     try {
@@ -858,11 +960,11 @@ const DB = (() => {
       const safe = loadSafeObject(parsed);
       if (!safe) return false;
       assertReferentialIntegrity(safe);
-      assertLedgerBalances(safe, null);
+      assertLedgerBalances(safe, safe);
       applyInPlace(safe);
       lastKnownRev = safe.rev;
       cacheEpoch++;
-      try { localStorage.setItem(KEY, JSON.stringify(safe)); } catch (_) {}
+      try { Vault.set(KEY, pack(JSON.stringify(safe))); } catch (_) {}
       listeners.forEach(cb => { try { cb({ type: 'remote', rev: safe.rev, source: 'idb' }); } catch (_) {} });
       return true;
     } catch (_) {
@@ -925,11 +1027,13 @@ const DB = (() => {
       c.total = conv(c.total, 'قرارداد ' + c.title);
       if (c.prepay) c.prepay = conv(c.prepay, 'پیش‌پرداخت ' + c.title);
       if (c.profit) c.profit = conv(c.profit, 'سود ' + c.title);
+      if (c.prepayReceived) c.prepayReceived = conv(c.prepayReceived, 'پیش‌پرداخت دریافتی');
       (c.installments || []).forEach(i => {
         if (!i) return;
         i.amount = conv(i.amount, 'قسط ' + i.n);
         i.penalty = conv(i.penalty || 0, 'جریمه قسط ' + i.n);
         i.discount = conv(i.discount || 0, 'تخفیف قسط ' + i.n);
+        if (i.settleDiscount) i.settleDiscount = conv(i.settleDiscount, 'تخفیف تسویه');
         (i.payments || []).forEach(p => { if (p) p.amount = conv(p.amount, 'پرداخت قسط ' + i.n); });
       });
     });

@@ -1,3 +1,4 @@
+require('./_appsrc');
 /* تست‌های رگرسیون فاز P4 (P0، P1، مهاجرت v1/v2/v3، property-based fuzz) — اجرا: node tests/p4-regression.js */
 global.localStorage = { _d: {}, getItem(k) { return Object.prototype.hasOwnProperty.call(this._d, k) ? this._d[k] : null; }, setItem(k, v) { this._d[k] = String(v); }, removeItem(k) { delete this._d[k]; } };
 global.esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

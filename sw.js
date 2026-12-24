@@ -1,6 +1,6 @@
-/* Service Worker نسخه‌دار v26: HTML شبکه‌اول، دارایی‌های ثابت stale-while-revalidate */
+/* Service Worker نسخه‌دار v35: HTML شبکه‌اول، دارایی‌های ثابت stale-while-revalidate */
 const CACHE_PREFIX = 'capital-manager-';
-const CACHE = CACHE_PREFIX + 'v26';
+const CACHE = CACHE_PREFIX + 'v35';
 const ASSETS = [
   './index.html',
   './manifest.json',
@@ -20,6 +20,7 @@ const ASSETS = [
   './js/installments.js',
   './js/debts.js',
   './js/capital.js',
+  './js/savings.js',
   './js/reports.js',
   './js/calendar.js',
   './js/notifications.js',
@@ -29,7 +30,11 @@ const ASSETS = [
   './js/dashboard.js',
   './js/backup.js',
   './js/ui.js',
-  './js/app.js'
+  './js/app.js',
+  './js/views.js',
+  './js/actions.js',
+  './js/boot.js',
+  './js/polish.js'
 ];
 
 self.addEventListener('install', event => {

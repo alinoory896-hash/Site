@@ -1,3 +1,4 @@
+require('./_appsrc');
 /* تست‌های فاز P7: قفل تراکنش وابسته به بدهی، چک یکتایی خروج از بایگانی، آیکون‌های SVG چشم، پوشش حریم خصوصی و SW v6 */
 const fs = require('fs');
 const path = require('path');
@@ -82,10 +83,10 @@ async function test(name, fn) {
     assert.doesNotMatch(css, /\.privacy-on table th\{/);
   });
 
-  await test('P7-5: کامنت و نسخه کش sw.js هر دو v26 هستند', () => {
+  await test('P7-5: کامنت و نسخه کش sw.js هر دو v35 هستند', () => {
     const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
-    assert.match(sw, /Service Worker نسخه‌دار v26/);
-    assert.match(sw, /CACHE_PREFIX \+ 'v26'/);
+    assert.match(sw, /Service Worker نسخه‌دار v35/);
+    assert.match(sw, /CACHE_PREFIX \+ 'v35'/);
   });
 
   console.log(`\nنتیجه P7: ${pass} موفق، ${fail} ناموفق`);

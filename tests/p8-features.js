@@ -1,4 +1,5 @@
-/* تست‌های ویژگی‌های نسخه v26: بودجه ماهانه، تراکنش دوره‌ای، اهداف پس‌انداز، یادآوری بدهی و بهبودهای فیلتر/نمودار */
+require('./_appsrc');
+/* تست‌های ویژگی‌های نسخه v35: بودجه ماهانه، تراکنش دوره‌ای، اهداف پس‌انداز، یادآوری بدهی و بهبودهای فیلتر/نمودار */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -102,9 +103,7 @@ test('P8-3: DB.validate ساختار budgets، recurring و goals معتبر و 
 });
 
 test('P8-4: nextRecurringDate برای weekly و monthly (شامل پایان سال و ۳۰/۳۱ روزه) درست کار می‌کند', () => {
-  const match = appSrc.match(/function nextRecurringDate[\s\S]*?\n\}/);
-  assert.ok(match, 'nextRecurringDate باید در js/app.js موجود باشد');
-  const nextFn = vm.runInContext('(' + match[0] + ')', ctx);
+  const nextFn = vm.runInContext(read('js/savings.js') + ';Savings.nextDate', ctx);
 
   // هفتگی
   assert.strictEqual(nextFn('2026-04-01', 'weekly'), '2026-04-08');
@@ -147,9 +146,9 @@ test('P8-6: فیلتر حساب، مرتب‌سازی، انتخابگر شمس�
   assert.match(appSrc, /<title>هزینه \$\{esc\(x\.k\)\}: \$\{Calc\.fmt\(x\.e\)\}<\/title>/);
 });
 
-test('P8-7: نسخه sw.js برابر v26 است و CSS جدید اضافه شده', () => {
-  assert.match(swSrc, /Service Worker نسخه‌دار v26/);
-  assert.match(swSrc, /CACHE_PREFIX \+ 'v26'/);
+test('P8-7: نسخه sw.js برابر v35 است و CSS جدید اضافه شده', () => {
+  assert.match(swSrc, /Service Worker نسخه‌دار v35/);
+  assert.match(swSrc, /CACHE_PREFIX \+ 'v35'/);
   assert.match(cssSrc, /\.budget-progress/);
   assert.match(cssSrc, /\.goal-item/);
   assert.match(cssSrc, /\.rec-item/);
@@ -214,14 +213,15 @@ test('P8-13: افزودن/برداشت پس‌انداز به حساب متصل 
   const txSrc = read('js/transactions.js');
   assert.match(appSrc, /data-action="withdraw-goal"/);
   assert.match(appSrc, /'withdraw-goal':/);
-  assert.match(appSrc, /goalOf: target\.id/);
-  assert.match(appSrc, /type: 'withdraw', title: 'افزودن به پس‌انداز: '/);
-  assert.match(appSrc, /type: 'deposit', title: 'برداشت از پس‌انداز: '/);
+  const sv = read('js/savings.js');
+  assert.match(sv, /goalOf: g\.id/);
+  assert.match(sv, /'withdraw', 'افزودن به پس‌انداز'/);
+  assert.match(sv, /'deposit', 'برداشت از پس‌انداز'/);
   assert.match(txSrc, /!t\.goalOf/);
 });
 
 test('P8-14: همه فراخوانی‌های Accounts.assertActive دو آرگومان (s, accountId) دارند و دکمه‌های پس‌انداز فشرده و هم‌اندازه‌اند', () => {
-  const calls = appSrc.match(/Accounts\.assertActive\([^)]*\)/g) || [];
+  const calls = (appSrc + read('js/savings.js')).match(/Accounts\.assertActive\([^)]*\)/g) || [];
   assert.ok(calls.length >= 3, 'باید حداقل ۳ فراخوانی assertActive در app.js باشد');
   for (const c of calls) {
     assert.ok(c.includes(','), 'فراخوانی تک‌آرگومانی assertActive یافت شد: ' + c);
@@ -238,18 +238,18 @@ test('P8-14: همه فراخوانی‌های Accounts.assertActive دو آرگ�
 });
 
 test('P8-15: ایجاد هدف با موجودی اولیه > ۰ نیازمند حساب منبع است و تراکنش پشتیبان goalOf می‌سازد', () => {
-  assert.match(appSrc, /name="accountId"/);
-  assert.match(appSrc, /برای ثبت موجودی اولیه پس‌انداز، باید حساب منبع را انتخاب کنید/);
-  assert.match(appSrc, /موجودی اولیه پس‌انداز: '/);
+  assert.match((appSrc + read('js/savings.js')), /name="accountId"/);
+  assert.match((appSrc + read('js/savings.js')), /برای ثبت موجودی اولیه پس‌انداز، باید حساب منبع را انتخاب کنید/);
+  assert.match((appSrc + read('js/savings.js')), /'موجودی اولیه پس‌انداز'/);
 });
 
 test('P8-16: عملیات بودجه، دوره‌ای و اهداف پس‌انداز در audit ثبت می‌شوند', () => {
-  assert.match(appSrc, /function pushAudit\(/);
-  assert.match(appSrc, /pushAudit\(s, 'budget_set'/);
-  assert.match(appSrc, /pushAudit\(s, 'budget_del'/);
-  assert.match(appSrc, /pushAudit\(s, 'recurring_record'/);
-  assert.match(appSrc, /pushAudit\(s, 'goal_add'/);
-  assert.match(appSrc, /pushAudit\(s, 'goal_del'/);
+  assert.match((appSrc + read('js/savings.js')), /function pushAudit\(/);
+  assert.match((appSrc + read('js/savings.js')), /pushAudit\(s, 'budget_set'/);
+  assert.match((appSrc + read('js/savings.js')), /pushAudit\(s, 'budget_del'/);
+  assert.match((appSrc + read('js/savings.js')), /pushAudit\(s, 'recurring_record'/);
+  assert.match((appSrc + read('js/savings.js')), /pushAudit\(s, 'goal_add'/);
+  assert.match((appSrc + read('js/savings.js')), /pushAudit\(s, 'goal_del'/);
 });
 
 test('P8-17: محافظت در برابر ثبت دوباره فرم‌ها (data-busy) و اعتبارسنجی ISO در budgetSummary', () => {

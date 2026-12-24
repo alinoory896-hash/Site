@@ -1,4 +1,4 @@
-# Capital Manager | مدیریت سرمایه (نسخه v26)
+# Capital Manager | مدیریت سرمایه (نسخه v35)
 
 نرم‌افزار مدیریت مالی شخصی و کسب‌وکار **آفلاین** و **راست‌به‌چپ (RTL)** ساخته‌شده با HTML، CSS و JavaScript خالص (بدون فریم‌ورک، بدون Bundler و بدون وابستگی خارجی).
 
@@ -19,7 +19,7 @@
 
 - `index.html` — پوسته اصلی و CSP سخت‌گیرانه (بدون اسکریپت یا استایل درون‌خطی)
 - `css/style.css` و `css/fonts.css` — سیستم طراحی، حالت تاریک/روشن، موبایل و فونت محلی `Vazirmatn`
-- `manifest.json` و `sw.js` — تنظیمات PWA و Service Worker نسخه‌دار (`v26`: شبکه‌اول برای HTML و SWR برای دارایی‌های ثابت)
+- `manifest.json` و `sw.js` — تنظیمات PWA و Service Worker نسخه‌دار (`v35`: شبکه‌اول برای HTML و SWR برای دارایی‌های ثابت)
 - `js/calculations.js` — توابع تاریخ شمسی (بدون تغییر: `toJalali`, `toGregorian`, `monthDaysJ`, `isValidJ`, `jToIso`)، فرمت مبلغ، اعتبارسنجی ISO و امن‌سازی CSV/XLS
 - `js/storage-idb.js` — آداپتور کمکی **IndexedDB** بدون وابستگی خارجی برای آینه‌سازی و بازیابی نسخه جدیدتر با fallback امن به `localStorage`
 - `js/database.js` — لایه داده `schema v3`، `commitWithLock` (Web Locks)، مهاجرت `v1 → v2 → v3`، اعتبارسنجی سخت‌گیرانه (شامل بررسی وجود `pay.txId` در اقساط و بدهی‌ها)، قرنطینه رکوردهای خراب، `storageStats()` برای همه کلیدهای `capital-manager*` و `convertCurrencyUnit()`
@@ -37,17 +37,17 @@
 ## مدل امنیتی و محدودیت‌های شناخته‌شده
 
 - **هش PIN ≠ رمزنگاری داده**: قفل PIN از `PBKDF2-SHA256` برای کنترل دسترسی رابط کاربری محلی استفاده می‌کند و داده‌های داخل `localStorage` را رمزنگاری نمی‌کند. برای امنیت فایل‌های خروجی از پشتیبان رمزگذاری‌شده (`AES-GCM` + `PBKDF2` با `100,000` تکرار و بررسی `alg`/`iterations`/`salt`/`iv`) استفاده کنید.
-- **سقف `localStorage`**: حدود **۵ مگابایت** در اکثر مرورگرها. طبق بنچمارک واقعی `tests/bench-20k.js` روی `v25`، ۲۰٬۰۰۰ تراکنش حدود `6.36 MB` فضای UTF-16 مصرف می‌کند. برای رشد بلندمدت، مهاجرت به **IndexedDB** توصیه می‌شود.
+- **سقف `localStorage`**: حدود **۵ مگابایت** در اکثر مرورگرها. آینه IndexedDB این سقف را افزایش نمی‌دهد. طبق بنچمارک واقعی `tests/bench-20k.js` روی `v25`، ۲۰٬۰۰۰ تراکنش حدود `6.36 MB` فضای UTF-16 مصرف می‌کند. برای رشد بلندمدت، مهاجرت به **IndexedDB** توصیه می‌شود.
 - **خروجی `.xls`**: یک جدول HTML با پسوند `.xls` است، نه فایل باینری `.xlsx`.
 - **تاریخچه `audit`**: حداکثر ۵۰۰ رویداد در `s.audit` نگهداری می‌شود (در برابر دسترسی محلی DevTools ضددستکاری نیست).
 
 ## تغییرات نسخه (Changelog)
 
-- **v26**:
+- **v35**:
   - افزودن لایه ذخیره‌سازی کمکی **IndexedDB** (`js/storage-idb.js`) بدون وابستگی خارجی و بدون تغییر در API همگام `DB.get()` / `commitWithLock()`.
   - آینه‌سازی خودکار داده‌ها و snapshotهای خودکار روی IndexedDB پس از هر `commit()`، `persistReplacement()` و `saveAutoSnapshot()`.
   - افزودن `DB.restoreFromIDBIfNewer()` در شروع برنامه برای بازیابی نسخه جدیدتر در صورت خالی‌شدن یا عقب‌ماندن `localStorage` و گزارش `idbSupported`/`mode` (`idb+ls` یا `ls`) در `DB.storageStats()`.
-  - بارگذاری `js/storage-idb.js` پیش از `js/database.js` در `index.html`، پیش‌بارگذاری آن در `sw.js v26` و افزودن ۶ تست رفتاری جدید (`tests/p10-idb-storage.js`).
+  - بارگذاری `js/storage-idb.js` پیش از `js/database.js` در `index.html`، پیش‌بارگذاری آن در `sw.js v35` و افزودن ۶ تست رفتاری جدید (`tests/p10-idb-storage.js`).
 - **v25**:
   - اصلاح تراکنش مشترک در `Inst.applyPay` (تولید تراکنش یک‌به‌یک `1:1` برای هر تخصیص با `payGroupId` مشترک) و حفظ سازگاری عقب‌رو در `Inst.voidPay` برای ابطال اتمیک بکاپ‌های قدیمی.
   - افزودن `DB.convertCurrencyUnit()` برای تبدیل اتمیک `تومان ↔ ریال` (با ذخیره snapshot خودکار پیش از تبدیل).
@@ -69,6 +69,6 @@ for t in tests/run-tests.js tests/p2-tests.js tests/p4-regression.js tests/p5-au
 node tests/bench-20k.js
 ```
 
-**نتیجه واقعی روی نسخه v26**: **۱۵۰ موفق، ۰ ناموفق** (`run-tests`: 63، `p2`: 12، `p4`: 17، `p5`: 8، `p6`: 8، `p7`: 5، `p8`: 22، `p9`: 8، `p10`: 7).
+**نتیجه واقعی روی نسخه v35**: **۱۵۰ موفق، ۰ ناموفق** (`run-tests`: 63، `p2`: 12، `p4`: 17، `p5`: 8، `p6`: 8، `p7`: 5، `p8`: 22، `p9`: 8، `p10`: 7).
 
-**موارد تست‌نشده در مرورگر واقعی**: `tests/e2e/app.spec.js` (Playwright + axe-core)، صفحه‌خوان، نمایش و کیبورد موبایل/Safari iOS، عملکرد واقعی `clipboard`، نصب/آپدیت زنده `sw.js v26` و رفتار واقعی IndexedDB در مرورگر، رویدادهای چندتب واقعی و اجرای تعاملی Web Crypto.
+**موارد تست‌نشده در مرورگر واقعی**: `tests/e2e/app.spec.js` (Playwright + axe-core)، صفحه‌خوان، نمایش و کیبورد موبایل/Safari iOS، عملکرد واقعی `clipboard`، نصب/آپدیت زنده `sw.js v35` و رفتار واقعی IndexedDB در مرورگر، رویدادهای چندتب واقعی و اجرای تعاملی Web Crypto.

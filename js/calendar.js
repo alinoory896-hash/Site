@@ -1,7 +1,7 @@
 /* تقویم مالی شمسی + رویدادهای برنامه‌ریزی‌شده */
 const Cal = (() => {
   const MN = ['فروردین','اردیبهشت','خرداد','تیر','مرداد','شهریور','مهر','آبان','آذر','دی','بهمن','اسفند'];
-  const KIND = { 'inst-in': 'قسط دریافتنی', 'inst-out': 'قسط پرداختنی', recv: 'مطالبه', pay: 'بدهی', 'plan-income': 'درآمد برنامه‌ریزی‌شده', 'plan-expense': 'هزینه برنامه‌ریزی‌شده' };
+  const KIND = { 'inst-in': 'قسط دریافتنی', 'inst-out': 'قسط پرداختنی', recv: 'مطالبه', pay: 'بدهی', 'plan-income': 'درآمد برنامه‌ریزی‌شده', 'plan-expense': 'هزینه برنامه‌ریزی‌شده', 'rec-income': 'درآمد دوره‌ای', 'rec-expense': 'هزینه دوره‌ای' };
   /* P3-1: استفاده مستقیم از Calc.monthDaysJ */
   const monthDays = (jy, jm) => Calc.monthDaysJ(jy, jm);
   /* شبکه ماه: روز اول در ستون شنبه=۰ */
@@ -18,6 +18,7 @@ const Cal = (() => {
     });
     Debts.all().forEach(d => { if (d.due && Debts.rem(d) > 0) e.push({ date: d.due, kind: d.kind, text: (d.kind === 'recv' ? 'مطالبه ' : 'بدهی ') + d.party, amount: Debts.rem(d) }); });
     DB.get().planned.forEach(p => { if (!p.done) e.push({ date: p.date, kind: 'plan-' + p.kind, text: p.title, amount: p.amount, pid: p.id }); });
+    (DB.get().recurring || []).forEach(r => e.push({ date: r.nextDate, kind: 'rec-' + r.kind, text: r.title, amount: r.amount }));
     return e;
   }
   function addPlanned(kind, title, amount, date) {

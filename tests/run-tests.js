@@ -1,3 +1,4 @@
+require('./_appsrc');
 /* اجرا: node tests/run-tests.js — تست منطق مالی (بدون مرورگر) */
 global.localStorage = { _d: {}, getItem(k) { return this._d[k] || null; }, setItem(k, v) { this._d[k] = v; } };
 global.esc = s => String(s);

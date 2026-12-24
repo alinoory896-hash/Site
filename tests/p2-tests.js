@@ -1,3 +1,4 @@
+require('./_appsrc');
 /* تست‌های P2: Service Worker و دسترس‌پذیری پایه — اجرا: node tests/p2-tests.js */
 const fs = require('fs');
 const path = require('path');
@@ -37,7 +38,7 @@ test('همه دارایی‌های پیش‌بارگذاری‌شده Service Wo
   assets.forEach(asset => assert.ok(fs.existsSync(path.join(root, asset)), 'دارایی مفقود: ' + asset));
 });
 test('Service Worker نسخه cache را مشخص می‌کند و نصب را بدون skipWaiting انجام می‌دهد', () => {
-  assert.match(swSource, /CACHE_PREFIX \+ 'v26'/);
+  assert.match(swSource, /CACHE_PREFIX \+ 'v35'/);
   assert.match(swSource, /cache\.addAll\(ASSETS\)/);
   const installBlock = swSource.match(/addEventListener\('install'[\s\S]*?\}\);/);
   assert.ok(installBlock && !/skipWaiting\s*\(/.test(installBlock[0]));

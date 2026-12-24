@@ -112,6 +112,23 @@ const Inst = (() => {
     syncStatus(c);
   }
 
+  /* ابطال پرداخت، تسویه را باطل می‌کند و تخفیف تسویه برمی‌گردد */
+  const unsettle = c => c.installments.forEach(i => { if (i.settleDiscount) { i.discount = Math.max(0, i.discount - i.settleDiscount); delete i.settleDiscount; } });
+  const clearPenalty = (cid, n) => DB.commitWithLock(s => {
+    const c = find(s, cid), i = c.installments.find(x => x.n === n);
+    if (!i || !i.penalty) throw new Error('این قسط جریمه‌ای ندارد');
+    if (paid(i) > due(i) - i.penalty) throw new Error('جریمه پرداخت شده است؛ ابتدا پرداخت را ابطال کنید');
+    i.penalty = 0; syncStatus(c); DB.pushAudit(s, 'inst_penalty_clear', c.title + ' قسط ' + n);
+  });
+
+  /* حذف دستی همه تخفیف‌ها، شامل تسویه‌های قدیمی و پیش‌پرداخت بخشیده‌شده */
+  const resetDiscounts = cid => DB.commitWithLock(s => {
+    const c = find(s, cid);
+    c.installments.forEach(i => { i.discount = 0; delete i.settleDiscount; });
+    if (c.prepayReceived === 0) { c.prepayRegistered = false; delete c.prepayReceived; }
+    syncStatus(c); DB.pushAudit(s, 'inst_discount_reset', c.title);
+  });
+
   const create = p => DB.commitWithLock(s => {
     const c = build(p);
     s.contracts.push(c);
@@ -200,6 +217,7 @@ const Inst = (() => {
         tx.voidedAt = vDate;
         tx.voidReason = groupReason;
       }
+      if (shared.some(x => x.pay.settle)) unsettle(c);
       syncStatus(c);
       const voidSum = shared.reduce((a, x) => a + (x.pay.amount || 0), 0);
       if (DB.pushAudit) DB.pushAudit(s, 'inst_void_pay', c.title + ' قسط ' + instN + (shared.length > 1 ? ' (گروهی ' + shared.length + ' قسط)' : '') + ': ' + voidSum);
@@ -278,15 +296,23 @@ const Inst = (() => {
             accountId: accId,
             category: 'اقساط',
             ref: '',
-            prepayOf: c.id
+            prepayOf: c.id,
+            settle: true
           });
           remToPay -= prePayAmt;
         }
         c.prepayRegistered = true;
+        c.prepayReceived = prePayAmt;
       }
-      if (remToPay > 0) applyPay(s, c, remToPay, accId, date);
+      if (remToPay > 0) {
+        const old = new Set(c.installments.flatMap(i => i.payments.map(p => p.id)));
+        applyPay(s, c, remToPay, accId, date);
+        c.installments.forEach(i => i.payments.forEach(p => { if (!old.has(p.id)) p.settle = true; }));
+      }
       c.installments.forEach(i => {
-        i.discount = (i.discount || 0) + rem(i);
+        const extra = rem(i);
+        if (extra) i.settleDiscount = (i.settleDiscount || 0) + extra;
+        i.discount = (i.discount || 0) + extra;
         if (!Number.isSafeInteger(i.discount)) throw new Error('تخفیف از محدوده عدد صحیح امن خارج می‌شود');
       });
       syncStatus(c);
@@ -316,6 +342,8 @@ const Inst = (() => {
       tx.voidedAt = Calc.todayIso();
       tx.voidReason = Calc.trimLimit(reason || 'ابطال پیش‌پرداخت', 200);
       c.prepayRegistered = false;
+      delete c.prepayReceived;
+      if (tx.settle) unsettle(c);
       syncStatus(c);
       if (DB.pushAudit) DB.pushAudit(s, 'inst_void_prepay', c.title);
     });
@@ -338,7 +366,7 @@ const Inst = (() => {
   /* سود تحقق‌یافته: سهم سود به نسبت وصول (پیش‌پرداخت فعال + اقساط پرداخت‌شده)؛ با fallback بدون BigInt (P1-4) */
   const realized = c => {
     if (!c.profit || !c.total) return 0;
-    const pre = (c.prepayRegistered !== false ? c.prepay : 0) + sumC(c).paid;
+    const pre = (c.prepayRegistered !== false ? (c.prepayReceived ?? c.prepay) : 0) + sumC(c).paid;
     if (typeof BigInt === 'function') {
       return Number(BigInt(c.profit) * BigInt(pre) / BigInt(c.total));
     }
@@ -366,5 +394,5 @@ const Inst = (() => {
     };
   }
 
-  return { PERIOD, CONTRACT_STATUS_LABEL, due, paid, rem, status, contractStatus, all, build, applyPay, create, pay, penalty, setDue, cancelInst, voidPay, updateContract, settle, remove, voidPrepay, registerPrepay, sumC, realized, summary };
+  return { PERIOD, CONTRACT_STATUS_LABEL, due, paid, rem, status, contractStatus, all, build, applyPay, create, pay, penalty, clearPenalty, resetDiscounts, setDue, cancelInst, voidPay, updateContract, settle, remove, voidPrepay, registerPrepay, sumC, realized, summary };
 })();

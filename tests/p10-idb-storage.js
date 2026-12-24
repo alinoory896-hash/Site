@@ -1,4 +1,5 @@
-/* تست‌های رفتاری لایه ذخیره‌سازی IndexedDB در نسخه v26 */
+require('./_appsrc');
+/* تست‌های رفتاری لایه ذخیره‌سازی IndexedDB در نسخه v35 */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -151,14 +152,14 @@ function makeSandbox(withIDB = true) {
     assert.ok(snap && JSON.parse(snap).data);
   });
 
-  await test('P10-6: index.html اسکریپت storage-idb.js را قبل از database.js بارگذاری می‌کند و sw.js نسخه v26 است', async () => {
+  await test('P10-6: index.html اسکریپت storage-idb.js را قبل از database.js بارگذاری می‌کند و sw.js نسخه v35 است', async () => {
     const html = read('index.html');
     const iIdb = html.indexOf('js/storage-idb.js');
     const iDb = html.indexOf('js/database.js');
     assert.ok(iIdb > -1 && iDb > -1 && iIdb < iDb, 'storage-idb.js باید قبل از database.js لود شود');
     const sw = read('sw.js');
     assert.ok(sw.includes("'./js/storage-idb.js'"), 'sw.js باید storage-idb.js را پیش‌بارگذاری کند');
-    assert.match(sw, /CACHE_PREFIX \+ 'v26'/);
+    assert.match(sw, /CACHE_PREFIX \+ 'v35'/);
   });
 
   await test('P10-7: restoreFromIDBIfNewer پشت قفل PIN صفحه را رندر نمی‌کند و روی داده خراب writeLocked را دور نمی‌زند', async () => {
@@ -192,6 +193,6 @@ function makeSandbox(withIDB = true) {
     assert.strictEqual(DB2.recoveryInfo().writeLocked, true);
   });
 
-  console.log('\nنتیجه P10 (v26 IndexedDB): ' + pass + ' موفق، ' + fail + ' ناموفق');
+  console.log('\nنتیجه P10 (v35 IndexedDB): ' + pass + ' موفق، ' + fail + ' ناموفق');
   process.exit(fail ? 1 : 0);
 })();
