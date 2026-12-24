@@ -83,10 +83,10 @@ async function test(name, fn) {
     assert.doesNotMatch(css, /\.privacy-on table th\{/);
   });
 
-  await test('P7-5: کامنت و نسخه کش sw.js هر دو v35 هستند', () => {
+  await test('P7-5: کامنت و نسخه کش sw.js هر دو v36 هستند', () => {
     const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
-    assert.match(sw, /Service Worker نسخه‌دار v35/);
-    assert.match(sw, /CACHE_PREFIX \+ 'v35'/);
+    assert.match(sw, /Service Worker نسخه‌دار v36/);
+    assert.match(sw, /CACHE_PREFIX \+ 'v36'/);
   });
 
   console.log(`\nنتیجه P7: ${pass} موفق، ${fail} ناموفق`);

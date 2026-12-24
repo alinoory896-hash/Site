@@ -1,7 +1,7 @@
 /* نمودارهای سبک بدون وابستگی خارجی (CSS conic-gradient و SVG بدون inline style غیرضروری) */
 const Charts = (() => {
   const COL_CLS = ['chart-c0', 'chart-c1', 'chart-c2', 'chart-c3', 'chart-c4', 'chart-c5', 'chart-c6', 'chart-c7'];
-  const COL_HEX = ['#2e9e6b', '#5b8def', '#f3b43f', '#d64545', '#8e6bd1', '#3fb8c9', '#e67e22', '#1abc9c'];
+  const COL_HEX = ['#3A5BA9', '#146C43', '#B8860B', '#BA1A1A', '#7B5EA7', '#00798A', '#A8521F', '#5F6B7A'];
   const e = Calc.esc;
 
   /* SVG دونات به‌جای conic-gradient در inline style تا CSP بدون unsafe-inline کاملاً سازگار بماند (P2-12) */

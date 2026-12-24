@@ -46,7 +46,7 @@ function polish() {
       boxUp([card], name, title);
     }
   });
-  if (page === 'dashboard') boxUp([...view.querySelectorAll(':scope > .grid')], 'stats', 'آمار کامل');
+  if (page === 'dashboard') boxUp([...view.querySelectorAll(':scope > .sec, :scope > .grid')], 'stats', 'آمار کامل');
   if (page === 'dashboard') boxUp([...view.children].filter(c => !c.matches('.hero, details') && c.querySelector('svg, .legend-swatch')), 'charts', 'نمودارها');
   if (page === 'settings') view.querySelectorAll(':scope > .card').forEach((card, i) => {
     const h = card.querySelector('h2, h3, b');

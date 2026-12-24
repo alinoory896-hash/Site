@@ -1,4 +1,4 @@
-# Capital Manager | مدیریت سرمایه (نسخه v35)
+# Capital Manager | مدیریت سرمایه (نسخه v36)
 
 نرم‌افزار مدیریت مالی شخصی و کسب‌وکار **آفلاین** و **راست‌به‌چپ (RTL)** ساخته‌شده با HTML، CSS و JavaScript خالص (بدون فریم‌ورک، بدون Bundler و بدون وابستگی خارجی).
 
@@ -19,7 +19,7 @@
 
 - `index.html` — پوسته اصلی و CSP سخت‌گیرانه (بدون اسکریپت یا استایل درون‌خطی)
 - `css/style.css` و `css/fonts.css` — سیستم طراحی، حالت تاریک/روشن، موبایل و فونت محلی `Vazirmatn`
-- `manifest.json` و `sw.js` — تنظیمات PWA و Service Worker نسخه‌دار (`v35`: شبکه‌اول برای HTML و SWR برای دارایی‌های ثابت)
+- `manifest.json` و `sw.js` — تنظیمات PWA و Service Worker نسخه‌دار (`v36`: شبکه‌اول برای HTML و SWR برای دارایی‌های ثابت)
 - `js/calculations.js` — توابع تاریخ شمسی (بدون تغییر: `toJalali`, `toGregorian`, `monthDaysJ`, `isValidJ`, `jToIso`)، فرمت مبلغ، اعتبارسنجی ISO و امن‌سازی CSV/XLS
 - `js/storage-idb.js` — آداپتور کمکی **IndexedDB** بدون وابستگی خارجی برای آینه‌سازی و بازیابی نسخه جدیدتر با fallback امن به `localStorage`
 - `js/database.js` — لایه داده `schema v3`، `commitWithLock` (Web Locks)، مهاجرت `v1 → v2 → v3`، اعتبارسنجی سخت‌گیرانه (شامل بررسی وجود `pay.txId` در اقساط و بدهی‌ها)، قرنطینه رکوردهای خراب، `storageStats()` برای همه کلیدهای `capital-manager*` و `convertCurrencyUnit()`
@@ -43,6 +43,7 @@
 
 ## تغییرات نسخه (Changelog)
 
+- **v36**: بازطراحی ظاهر با Material Design 3، چیدمان تازه داشبورد، رنگ‌های تازه نمودارها و آیکون جدید.
 - **v35**:
   - افزودن لایه ذخیره‌سازی کمکی **IndexedDB** (`js/storage-idb.js`) بدون وابستگی خارجی و بدون تغییر در API همگام `DB.get()` / `commitWithLock()`.
   - آینه‌سازی خودکار داده‌ها و snapshotهای خودکار روی IndexedDB پس از هر `commit()`، `persistReplacement()` و `saveAutoSnapshot()`.

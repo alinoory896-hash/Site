@@ -36,7 +36,7 @@ function applyTheme(t) {
   const tb = document.getElementById('themeBtn');
   if (tb) tb.innerHTML = UI.icon(theme === 'dark' ? 'sun' : 'moon', 20);
   const meta = document.getElementById('themeColorMeta');
-  if (meta) meta.setAttribute('content', theme === 'dark' ? '#0A1226' : '#0B1B3A');
+  if (meta) meta.setAttribute('content', theme === 'dark' ? '#121318' : '#FAF8FF');
 }
 function toggleTheme() {
   const next = getTheme() === 'dark' ? 'light' : 'dark';

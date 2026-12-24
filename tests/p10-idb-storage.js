@@ -152,14 +152,14 @@ function makeSandbox(withIDB = true) {
     assert.ok(snap && JSON.parse(snap).data);
   });
 
-  await test('P10-6: index.html اسکریپت storage-idb.js را قبل از database.js بارگذاری می‌کند و sw.js نسخه v35 است', async () => {
+  await test('P10-6: index.html اسکریپت storage-idb.js را قبل از database.js بارگذاری می‌کند و sw.js نسخه v36 است', async () => {
     const html = read('index.html');
     const iIdb = html.indexOf('js/storage-idb.js');
     const iDb = html.indexOf('js/database.js');
     assert.ok(iIdb > -1 && iDb > -1 && iIdb < iDb, 'storage-idb.js باید قبل از database.js لود شود');
     const sw = read('sw.js');
     assert.ok(sw.includes("'./js/storage-idb.js'"), 'sw.js باید storage-idb.js را پیش‌بارگذاری کند');
-    assert.match(sw, /CACHE_PREFIX \+ 'v35'/);
+    assert.match(sw, /CACHE_PREFIX \+ 'v36'/);
   });
 
   await test('P10-7: restoreFromIDBIfNewer پشت قفل PIN صفحه را رندر نمی‌کند و روی داده خراب writeLocked را دور نمی‌زند', async () => {

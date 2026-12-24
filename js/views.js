@@ -170,6 +170,10 @@ function dashboard() {
   <small>ارزش خالص کل (نقد + اهداف پس‌انداز + دارایی‌های غیرنقدی + مطالبات − بدهی‌ها): <b>${money(s.nw.netWorth)}</b></small><br>
   ${ch === null ? '' : `<small>سود این ماه ${money(Math.abs(c.cur.n - c.prev.n))} ${c.cur.n >= c.prev.n ? 'بیشتر' : 'کمتر'} از ماه قبل است</small>`}
   <div class="mini"><div><small>درآمد ماه</small><b>${money(s.mi)}</b></div><div><small>هزینه ماه</small><b>${money(s.me)}</b></div><div><small>سود/زیان عملیاتی ماه</small><b>${money(s.mnet)}</b></div></div></div>
+  ${s.overdue.length ? `<div class="card al-bad"><b>هشدار: اقساط عقب‌افتاده</b>${s.overdue.map(row).join('')}</div>` : ''}
+  ${s.soon.length ? `<div class="card al-info"><b>سررسیدهای نزدیک</b>${s.soon.map(row).join('')}</div>` : ''}
+  ${debtAlert()}
+  <h2 class="sec">خلاصه مالی</h2>
   <div class="grid kpi-grid-main">
     ${kpi('arrowDown', 'ok', 'درآمد کل', money(s.inc), 'pos')}
     ${kpi('arrowUp', 'bad', 'هزینه کل', money(s.exp), 'neg')}
@@ -179,19 +183,16 @@ function dashboard() {
     ${kpi('users', 'ok', 'مطالبات باز', money(s.nw.recv))}
     ${kpi('card', 'bad', 'بدهی‌ها', money(s.nw.liab))}
   </div>
-  <div class="grid mt-10">
+  <h2 class="sec">اقساط</h2>
+  <div class="grid">
     ${kpi('check', 'ok', 'اقساط دریافت‌شده', money(s.paidRecv || 0), 'pos')}
     ${kpi('check', 'bad', 'اقساط پرداخت‌شده', money(s.paidPay || 0))}
     ${kpi('clock', 'n', 'مانده دریافتنی', money(s.remRecv || 0))}
     ${kpi('clock', 'bad', 'مانده پرداختنی', money(s.remPay || 0))}
     ${kpi('calendar', 'g', 'نزدیک سررسید', s.soon.length)}
   </div>
-  <p class="muted-note"><span class="legend-swatch legend-ok"></span> درآمد <span class="legend-swatch legend-bad"></span> هزینه</p>
-  ${s.overdue.length ? `<div class="card al-bad"><b>هشدار: اقساط عقب‌افتاده</b>${s.overdue.map(row).join('')}</div>` : ''}
-  ${s.soon.length ? `<div class="card al-info"><b>سررسیدهای نزدیک</b>${s.soon.map(row).join('')}</div>` : ''}
-  ${debtAlert()}
   ${budgetsDashboardCard()}
-  <div class="card"><b>درآمد و هزینه ماهانه</b><div class="mt-8">${monthlyBarSvg(m)}</div></div>
+  <div class="card"><b>درآمد و هزینه ماهانه</b><div class="mt-8">${monthlyBarSvg(m)}</div><p class="muted-note"><span class="legend-swatch legend-ok"></span> درآمد <span class="legend-swatch legend-bad"></span> هزینه</p></div>
   ${chartsBlock()}
   <div class="card"><b>آخرین تراکنش‌ها</b>${txTable(Tx.sorted().slice(0, 8), false)}</div>`;
 }
