@@ -1,4 +1,4 @@
-# Capital Manager | مدیریت سرمایه (نسخه v36)
+# Capital Manager | مدیریت سرمایه (نسخه v51)
 
 نرم‌افزار مدیریت مالی شخصی و کسب‌وکار **آفلاین** و **راست‌به‌چپ (RTL)** ساخته‌شده با HTML، CSS و JavaScript خالص (بدون فریم‌ورک، بدون Bundler و بدون وابستگی خارجی).
 
@@ -19,7 +19,7 @@
 
 - `index.html` — پوسته اصلی و CSP سخت‌گیرانه (بدون اسکریپت یا استایل درون‌خطی)
 - `css/style.css` و `css/fonts.css` — سیستم طراحی، حالت تاریک/روشن، موبایل و فونت محلی `Vazirmatn`
-- `manifest.json` و `sw.js` — تنظیمات PWA و Service Worker نسخه‌دار (`v36`: شبکه‌اول برای HTML و SWR برای دارایی‌های ثابت)
+- `manifest.json` و `sw.js` — تنظیمات PWA و Service Worker نسخه‌دار (`v51`: شبکه‌اول برای HTML و SWR برای دارایی‌های ثابت)
 - `js/calculations.js` — توابع تاریخ شمسی (بدون تغییر: `toJalali`, `toGregorian`, `monthDaysJ`, `isValidJ`, `jToIso`)، فرمت مبلغ، اعتبارسنجی ISO و امن‌سازی CSV/XLS
 - `js/storage-idb.js` — آداپتور کمکی **IndexedDB** بدون وابستگی خارجی برای آینه‌سازی و بازیابی نسخه جدیدتر با fallback امن به `localStorage`
 - `js/database.js` — لایه داده `schema v3`، `commitWithLock` (Web Locks)، مهاجرت `v1 → v2 → v3`، اعتبارسنجی سخت‌گیرانه (شامل بررسی وجود `pay.txId` در اقساط و بدهی‌ها)، قرنطینه رکوردهای خراب، `storageStats()` برای همه کلیدهای `capital-manager*` و `convertCurrencyUnit()`
@@ -73,3 +73,20 @@ node tests/bench-20k.js
 **نتیجه واقعی روی نسخه v35**: **۱۵۰ موفق، ۰ ناموفق** (`run-tests`: 63، `p2`: 12، `p4`: 17، `p5`: 8، `p6`: 8، `p7`: 5، `p8`: 22، `p9`: 8، `p10`: 7).
 
 **موارد تست‌نشده در مرورگر واقعی**: `tests/e2e/app.spec.js` (Playwright + axe-core)، صفحه‌خوان، نمایش و کیبورد موبایل/Safari iOS، عملکرد واقعی `clipboard`، نصب/آپدیت زنده `sw.js v35` و رفتار واقعی IndexedDB در مرورگر، رویدادهای چندتب واقعی و اجرای تعاملی Web Crypto.
+
+## ماتریس پشتیبانی مرورگر و نیازمندی‌های فنی (v51)
+
+| قابلیت مرورگر | استفاده در برنامه | رفتار در نبود پشتیبانی |
+| :--- | :--- | :--- |
+| `crypto.subtle` (Web Crypto) | رمزنگاری بکاپ و Vault (`AES-GCM` / `PBKDF2`) و چک‌سام `SHA-256` | رمزنگاری غیرفعال می‌شود؛ چک‌سام قدیمی `FNV-1a` برای سازگاری عقب‌رو باقی است |
+| `navigator.locks` (Web Locks) | اتمیک‌سازی نوشتن در حالت چندتب (`commitWithLock`) | هشدار در رابط کاربری نمایش داده می‌شود و کنترل revision باقی می‌ماند |
+| `IndexedDB` | آینه‌سازی و بازیابی نسخه جدیدتر (`storage-idb.js`) | fallback امن به `localStorage` |
+| `structuredClone` | کلون عمیق ایمن در `database.js` | fallback خودکار به `JSON.parse(JSON.stringify(...))` |
+| `Service Worker` | اجرای آفلاین و کش نسخه‌دار (`v51`) | نیازمند اجرای برنامه روی `HTTP/HTTPS` (نه `file://`) |
+
+## تست‌های خودکار و بنچمارک واقعی (v51)
+
+- تمام **۱۱ مجموعه تست Node** (`run-tests`, `p2`, `p4`, `p5`, `p6`, `p7`, `p8`, `p9`, `p10`, `p11`, `p12`) بدون خطا پاس می‌شوند.
+- **سازگاری با Node 24+**: فایل `tests/_appsrc.js` در محیط تست همگام، `navigator.locks` بومی را مهار می‌کند تا فراخوانی‌های همگام تست دچار race نشوند.
+- **بنچمارک ۲۰٬۰۰۰ تراکنش (`node tests/bench-20k.js`)**: حجم فشرده‌شده حدود **`0.39MB`** (۸٪ از سهمیه تقریبی ۵ مگابایت `localStorage`)، بارگذاری و اعتبارسنجی حدود **`1.37s`**، محاسبه موجودی سرد **`19ms`** و کش‌شده **`3ms`**.
+- **نیازمند تست روی مرورگر واقعی**: تست‌های `tests/e2e/app.spec.js` (Playwright)، ممیزی Lighthouse و رفتار واقعی سهمیه Safari/iOS.

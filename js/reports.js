@@ -92,7 +92,7 @@ const Rep = (() => {
       const m = {}, g = n => m[n || '—'] = m[n || '—'] || [n || '—', 0, 0, 0, 0, 0, 0];
       const hasRange = !!(F.from || F.to);
       S.contracts.filter(c => !hasRange || (c.startDate && inR(c.startDate, F))).forEach(c => { const r = g(c.party), x = Inst.sumC(c); r[1]++; r[2] += x.paid; if (c.direction === 'receive') r[3] += x.remaining; else r[4] += x.remaining; });
-      S.debts.filter(d => !hasRange || (d.due && inR(d.due, F))).forEach(d => { const r = g(d.party); if (d.kind === 'recv') r[5] += Debts.rem(d); else r[6] += Debts.rem(d); });
+      S.debts.filter(d => !hasRange || !d.due || inR(d.due, F)).forEach(d => { const r = g(d.party); if (d.kind === 'recv') r[5] += Debts.rem(d); else r[6] += Debts.rem(d); });
       const rows = Object.values(m).filter(r => pOk(F, r[0])).map(r => [r[0], String(r[1]), r[2], r[3], r[4], r[5], r[6]]);
       return { title: T, cols: ['طرف حساب', 'تعداد قرارداد', 'اقساط پرداخت‌شده', 'اقساط دریافتنی', 'اقساط پرداختنی', 'مطالبات', 'بدهی‌ها'], rows };
     }

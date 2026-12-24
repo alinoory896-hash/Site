@@ -163,6 +163,7 @@ const Inst = (() => {
     const c = find(s, cid);
     const inst = c.installments.find(i => i.n === n);
     if (!inst) throw new Error('قسط یافت نشد');
+    if (inst.cancelled) throw new Error('برای قسط لغوشده نمی‌توان جریمه ثبت کرد');
     inst.penalty = (inst.penalty || 0) + amt;
     if (!Number.isSafeInteger(inst.penalty)) throw new Error('مبلغ جریمه از محدوده عدد صحیح امن خارج می‌شود');
     syncStatus(c);
@@ -174,6 +175,8 @@ const Inst = (() => {
     const c = find(s, cid);
     const inst = c.installments.find(i => i.n === n);
     if (!inst) throw new Error('قسط موردنظر یافت نشد');
+    if (inst.cancelled) throw new Error('سررسید قسط لغوشده قابل تغییر نیست');
+    if (c.startDate && Calc.isValidIso(c.startDate) && iso < c.startDate) throw new Error('تاریخ سررسید نمی‌تواند قبل از تاریخ شروع قرارداد باشد');
     inst.due = iso;
     if (DB.pushAudit) DB.pushAudit(s, 'inst_due', c.title + ' قسط ' + n + ' -> ' + iso);
   });

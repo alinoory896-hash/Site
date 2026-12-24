@@ -59,9 +59,7 @@ const Accounts = (() => {
         throw new Error('حساب دیگری با این نام وجود دارد');
       }
       s.accounts.push({ id: DB.uid(), name: clean, type, opening, openedAt: Calc.todayIso(), archived: false, demo: !!demo });
-      s.audit = s.audit || [];
-      s.audit.push({ id: DB.uid(), at: new Date().toISOString(), action: 'account.add', detail: clean.slice(0, 200) });
-      if (s.audit.length > 500) s.audit = s.audit.slice(-500);
+      DB.pushAudit(s, 'account.add', clean);
     });
   }
 
@@ -76,9 +74,7 @@ const Accounts = (() => {
       }
       const prev = a.name;
       a.name = clean;
-      s.audit = s.audit || [];
-      s.audit.push({ id: DB.uid(), at: new Date().toISOString(), action: 'account.rename', detail: `${prev} ← ${clean}`.slice(0, 200) });
-      if (s.audit.length > 500) s.audit = s.audit.slice(-500);
+      DB.pushAudit(s, 'account.rename', `${prev} ← ${clean}`);
     });
   }
 
@@ -90,9 +86,7 @@ const Accounts = (() => {
         throw new Error('حساب فعال دیگری با این نام وجود دارد؛ ابتدا نام حساب را تغییر دهید.');
       }
       a.archived = !!flag;
-      s.audit = s.audit || [];
-      s.audit.push({ id: DB.uid(), at: new Date().toISOString(), action: flag ? 'account.archive' : 'account.unarchive', detail: a.name.slice(0, 200) });
-      if (s.audit.length > 500) s.audit = s.audit.slice(-500);
+      DB.pushAudit(s, flag ? 'account.archive' : 'account.unarchive', a.name);
     });
   }
 
@@ -127,7 +121,8 @@ const Accounts = (() => {
     if (!a) throw new Error('حساب یافت نشد');
     if (allow || a.type === 'credit') return;
     const bal = balanceAt(a, date || Calc.todayIso());
-    if (bal < amount) throw new Error('موجودی حساب کافی نیست (موجودی: ' + Calc.fmt(bal) + '، مبلغ: ' + Calc.fmt(amount) + ')');
+    const floor = Math.min(0, Number.isSafeInteger(a.opening) ? a.opening : 0);
+    if (bal - amount < floor) throw new Error('موجودی حساب کافی نیست (موجودی: ' + Calc.fmt(bal) + '، مبلغ: ' + Calc.fmt(amount) + ')');
   }
 
   return { TYPES, delta, balance, balanceAt, all, active, add, rename, archive, remove, name, assertActive, assertCanDebit };

@@ -70,10 +70,15 @@ const Capital = (() => {
     const goals = (s.goals || []).reduce((a, g) => a + (g && Number.isSafeInteger(g.saved) && g.saved > 0 ? g.saved : 0), 0);
     // دارایی‌های cash/bank برای جلوگیری از شمارش مضاعف با حساب‌ها در جمع دارایی‌های غیرنقدی نمی‌آیند (P0-9)
     const assets = s.assets.filter(x => !['cash','bank'].includes(x.type)).reduce((a, x) => a + x.current, 0);
-    const side = d => Inst.all().filter(c => c.direction === d).reduce((a, c) => a + Inst.sumC(c).remaining, 0);
+    const instRemAt = i => i.cancelled ? 0 : Math.max(0, Inst.due(i) - Inst.paid(i, asOf));
+    const side = d => Inst.all().filter(c => c.direction === d).reduce((a, c) => {
+      const unpaidPrepay = (c.prepay > 0 && c.prepayRegistered === false) ? c.prepay : 0;
+      return a + c.installments.reduce((x, i) => x + instRemAt(i), 0) + unpaidPrepay;
+    }, 0);
+    const debtRemAt = k => Debts.all(k).reduce((a, d) => a + Math.max(0, d.total - Debts.paid(d, asOf)), 0);
     const engaged = side('receive');
-    const recv = Debts.remaining('recv') + engaged;
-    const liab = Debts.remaining('pay') + side('pay');
+    const recv = debtRemAt('recv') + engaged;
+    const liab = debtRemAt('pay') + side('pay');
     return {
       cash, free: cash, goals, assets, engaged, recv, liab,
       netWorth: cash + goals + assets + recv - liab,

@@ -6,11 +6,7 @@ const Debts = (() => {
   const status = d => rem(d) === 0 ? (d.kind === 'recv' ? 'وصول شده' : 'پرداخت شده') : d.due && d.due < Calc.todayIso() ? 'سررسید گذشته' : paid(d) > 0 ? 'پرداخت/وصول جزئی' : (d.kind === 'recv' ? 'وصول نشده' : 'پرداخت نشده');
   const all = k => DB.get().debts.filter(d => !k || d.kind === k);
 
-  const pushAudit = (s, action, detail) => {
-    s.audit = s.audit || [];
-    s.audit.push({ id: DB.uid(), at: new Date().toISOString(), action, detail: String(detail || '').slice(0, 240) });
-    if (s.audit.length > 500) s.audit = s.audit.slice(-500);
-  };
+  const pushAudit = (s, action, detail) => DB.pushAudit(s, action, detail);
 
   /* P0-9: گزینه اختیاری cashOpts = { accountId, date } برای ثبت همزمان حرکت نقدی (مثلاً دریافت وام → واریز به حساب) */
   function add(kind, party, total, due, notes, cashOpts) {

@@ -16,15 +16,21 @@ function unpack(raw) {
       prev = entry;
       if (next === PACK_LIMIT - 1) { table = new Map(); next = 256; prev = null; }
     }
-    return decodeURIComponent(escape(out.join('')));
+    const s = out.join('');
+    if (typeof TextDecoder === 'function') {
+      const bytes = new Uint8Array(s.length);
+      for (let i = 0; i < s.length; i++) bytes[i] = s.charCodeAt(i);
+      return new TextDecoder().decode(bytes);
+    }
+    return decodeURIComponent(escape(s));
   } catch (_) { return raw; }
 }
 function pack(text, min = 500000) {
   if (text.length < min) return text;
-  const bytes = unescape(encodeURIComponent(text));
-  let table = new Map(), next = 256, w = bytes.charCodeAt(0); const out = [PACK_TAG];
-  for (let i = 1; i < bytes.length; i++) {
-    const c = bytes.charCodeAt(i), k = w * 256 + c, hit = table.get(k);
+  const rawBytes = typeof TextEncoder === 'function' ? new TextEncoder().encode(text) : (() => { const b = unescape(encodeURIComponent(text)); return Uint8Array.from(b, ch => ch.charCodeAt(0)); })();
+  let table = new Map(), next = 256, w = rawBytes[0]; const out = [PACK_TAG];
+  for (let i = 1; i < rawBytes.length; i++) {
+    const c = rawBytes[i], k = w * 256 + c, hit = table.get(k);
     if (hit !== undefined) { w = hit; continue; }
     out.push(String.fromCharCode(w)); table.set(k, next++); w = c;
     if (next === PACK_LIMIT) { table = new Map(); next = 256; }
@@ -59,7 +65,11 @@ const Vault = (() => {
       localStorage.setItem(k, v); return;
     }
     cache.set(k, v);
-    pending = pending.then(async () => localStorage.setItem(k, await seal(v))).catch(e => { failed = e; });
+    pending = pending.then(async () => {
+      const box = await seal(v);
+      localStorage.setItem(k, box);
+      if (typeof IDBStore !== 'undefined' && IDBStore && IDBStore.isSupported()) IDBStore.set(k, box);
+    }).catch(e => { failed = e; });
   };
   const refresh = async () => {
     if (!key) return;
@@ -147,10 +157,18 @@ const DB = (() => {
   };
   const idOk = id => typeof id === 'string' && /^[a-z0-9]+$/i.test(id);
 
+  const deepClone = obj => {
+    if (typeof structuredClone === 'function') {
+      try { return structuredClone(obj); } catch (_) { /* fallback به JSON */ }
+    }
+    return JSON.parse(JSON.stringify(obj));
+  };
   /* اعتبارسنجی کامل state */
   function validate(input, opts = {}) {
-    let obj;
-    try { obj = JSON.parse(JSON.stringify(input)); } catch (_) { return ['ساختار داده قابل بررسی نیست']; }
+    let obj = input;
+    if (!opts.skipClone) {
+      try { obj = deepClone(input); } catch (_) { return ['ساختار داده قابل بررسی نیست']; }
+    }
     const errs = [];
     if (!obj || typeof obj !== 'object') {
       errs.push('داده باید یک شیء باشد');
@@ -252,7 +270,7 @@ const DB = (() => {
           if (!inst || typeof inst !== 'object') { errs.push('قسط نامعتبر است'); continue; }
           if (inst.payments && Array.isArray(inst.payments)) {
             const sumP = inst.payments.filter(p => p && !p.voidedAt).reduce((s, p) => s + (p.amount || 0), 0);
-            if (sumP > (inst.amount || 0) + (inst.penalty || 0) + 1)
+            if (sumP > Math.max(0, (inst.amount || 0) - (inst.discount || 0)) + (inst.penalty || 0))
               errs.push('جمع پرداخت‌های قسط از مبلغ بیشتر است');
           }
         }
@@ -443,10 +461,21 @@ const DB = (() => {
   let storageFailure = null;
   let cacheEpoch = 0;
   const listeners = new Set();
+  let deferNotify = false;
+  const broadcastStateChanged = rev => {
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        const bc = new BroadcastChannel('capital-manager');
+        bc.postMessage({ type: 'state-changed', rev });
+        bc.close();
+      }
+    } catch (_) {}
+  };
+  let pendingNotify = [];
 
   /* رکوردهای منفرد نامعتبر را جدا می‌کند تا یک ورودی خراب کل برنامه را متوقف نکند. */
-  function quarantineInvalidRecords(data) {
-    const out = JSON.parse(JSON.stringify(data));
+  function quarantineInvalidRecords(data, inPlace = false) {
+    const out = inPlace ? data : deepClone(data);
     out.quarantine = Array.isArray(out.quarantine) ? out.quarantine : [];
     const ids = new Set();
     const take = (key, valid, label) => {
@@ -543,9 +572,9 @@ const DB = (() => {
       return null;
     }
     const fromVersion = parsed.version || 1;
-    const migrated = migrate(fromVersion, parsed);
-    const quarantined = quarantineInvalidRecords(migrated);
-    const errs = validate(quarantined, { strict: false });
+    const migrated = migrate(fromVersion, parsed, true);
+    const quarantined = quarantineInvalidRecords(migrated, true);
+    const errs = validate(quarantined, { strict: false, skipClone: true });
     if (errs.length) console.warn('DB load validation warnings:', errs);
     return normalize(quarantined);
   }
@@ -573,7 +602,18 @@ const DB = (() => {
   state = loadFromStorage();
   lastKnownRev = state.rev || 0;
 
-  const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  let _uidSeq = 0;
+  const uid = () => {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID().replace(/-/g, '').slice(0, 16);
+    }
+    if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+      const a = new Uint8Array(6);
+      crypto.getRandomValues(a);
+      return Date.now().toString(36) + Array.from(a, b => b.toString(16).padStart(2, '0')).join('');
+    }
+    return Date.now().toString(36) + (++_uidSeq).toString(36);
+  };
   const nextSeq = s => {
     const cur = Number.isSafeInteger(s.seq) && s.seq >= 0 ? s.seq : 0;
     s.seq = cur + 1;
@@ -730,10 +770,12 @@ const DB = (() => {
       mirrorIDB(KEY, serialized);
       lastKnownRev = state.rev;
       cacheEpoch++;
-      try {
-        if (typeof BroadcastChannel !== 'undefined') { const bc = new BroadcastChannel('capital-manager'); bc.postMessage({ type: 'state-changed', rev: state.rev }); bc.close(); }
-      } catch (_) {}
-      listeners.forEach(cb => { try { cb({ type: 'commit', rev: state.rev }); } catch (_) {} });
+      const emitCommit = rev => {
+        broadcastStateChanged(rev);
+        listeners.forEach(cb => { try { cb({ type: 'commit', rev }); } catch (err) { console.warn('commit listener error:', err); } });
+      };
+      if (deferNotify) pendingNotify.push(state.rev);
+      else emitCommit(state.rev);
     } catch (e) {
       if (!remoteLoaded) { restoreInPlace(snap); state.rev = oldRev; lastKnownRev = oldKnown; cacheEpoch++; }
       if (e && (e.name === 'QuotaExceededError' || e.code === 22)) storageFailure = e;
@@ -750,7 +792,27 @@ const DB = (() => {
     }
     return fn();
   }
-  const locked = work => withExclusiveLock(Vault.active() ? async () => { await Vault.refresh(); const r = work(); await Vault.flush(); return r; } : work);
+  const locked = work => withExclusiveLock(Vault.active() ? async () => {
+    await Vault.refresh();
+    deferNotify = true;
+    pendingNotify = [];
+    try {
+      const r = work();
+      await Vault.flush();
+      const revs = pendingNotify.slice();
+      pendingNotify = [];
+      deferNotify = false;
+      revs.forEach(rev => {
+        broadcastStateChanged(rev);
+        listeners.forEach(cb => { try { cb({ type: 'commit', rev }); } catch (err) { console.warn('commit listener error:', err); } });
+      });
+      return r;
+    } catch (e) {
+      pendingNotify = [];
+      deferNotify = false;
+      throw e;
+    }
+  } : work);
   function commitWithLock(fn) { return locked(() => commit(fn)); }
 
   function replace(obj) {
@@ -759,7 +821,7 @@ const DB = (() => {
       throw new Error('فایل پشتیبان معتبر نیست:\n' + preErrs.slice(0, 8).join('\n'));
     }
     const migrated = migrate(obj && obj.version ? obj.version : 1, obj);
-    const errs = validate(migrated, { strict: true });
+    const errs = validate(migrated, { strict: true, skipClone: true });
     if (errs.length) {
       throw new Error('فایل پشتیبان معتبر نیست:\n' + errs.slice(0, 8).join('\n'));
     }
@@ -794,7 +856,7 @@ const DB = (() => {
   /* جایگزینی/بازیابی با یک setItem نهایی؛ هرگز کلید فعال را پیش از موفقیت حذف نمی‌کنیم. */
   function persistReplacement(candidate, preserveCorrupt = true) {
     const migrated = migrate(candidate && candidate.version ? candidate.version : 1, candidate);
-    const errs = validate(migrated, { strict: true });
+    const errs = validate(migrated, { strict: true, skipClone: true });
     if (errs.length) throw new Error('فایل پشتیبان معتبر نیست:\n' + errs.slice(0, 8).join('\n'));
     const next = normalize(migrated);
     next.rev = Math.max(Number.isSafeInteger(lastKnownRev) ? lastKnownRev : 0, Number.isSafeInteger(state.rev) ? state.rev : 0) + 1;
@@ -814,10 +876,8 @@ const DB = (() => {
     storageUnavailable = false;
     storageFailure = null;
     corruptRaw = null;
-    try {
-      if (typeof BroadcastChannel !== 'undefined') { const bc = new BroadcastChannel('capital-manager'); bc.postMessage({ type: 'state-changed', rev: next.rev }); bc.close(); }
-    } catch (_) {}
-    listeners.forEach(cb => { try { cb({ type: 'commit', rev: next.rev }); } catch (_) {} });
+    broadcastStateChanged(next.rev);
+    listeners.forEach(cb => { try { cb({ type: 'commit', rev: next.rev }); } catch (err) { console.warn('commit listener error:', err); } });
     return state;
   }
 
@@ -864,7 +924,7 @@ const DB = (() => {
         if (!next) return false;
         applyInPlace(next);
         lastKnownRev = remoteRev;
-        listeners.forEach(fn => { try { fn({ type: 'remote', rev: remoteRev }); } catch (_) {} });
+        listeners.forEach(fn => { try { fn({ type: 'remote', rev: remoteRev }); } catch (err) { console.warn('remote listener error:', err); } });
         return true;
       }
     } catch (e) {
@@ -893,9 +953,9 @@ const DB = (() => {
   }
 
   /* مهاجرت ساختار داده از نسخه ۱ ← ۲ ← ۳ بدون تغییر ورودی اصلی */
-  function migrate(fromVersion, data) {
+  function migrate(fromVersion, data, inPlace = false) {
     if (!data || typeof data !== 'object') throw new Error('ساختار داده برای مهاجرت نامعتبر است');
-    const out = JSON.parse(JSON.stringify(data));
+    const out = inPlace ? data : deepClone(data);
     if (fromVersion > SCHEMA_VERSION) throw new Error('نسخه داده پشتیبانی نمی‌شود');
     if (fromVersion < 2) {
       out.accounts = Array.isArray(out.accounts) ? out.accounts.map(a => a && typeof a === 'object' ? ({ ...a, opening: Number.isSafeInteger(a.opening) ? a.opening : 0 }) : a) : [];
@@ -936,12 +996,12 @@ const DB = (() => {
 
   /* P1-8: تخمین مصرف فضای localStorage برای هشدار ظرفیت (۷۰٪) */
   function idbAvailable() {
-    try { if (Vault.active() || Vault.locked(KEY)) return false;
+    try { if (Vault.locked(KEY)) return false;
       return typeof IDBStore !== 'undefined' && IDBStore && IDBStore.isSupported(); } catch (_) { return false; }
   }
   function mirrorIDB(k, serialized) {
     try {
-      if (idbAvailable()) IDBStore.set(k, serialized);
+      if (!Vault.active() && idbAvailable()) IDBStore.set(k, serialized);
     } catch (_) {}
   }
   async function restoreFromIDBIfNewer() {

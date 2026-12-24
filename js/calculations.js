@@ -67,7 +67,17 @@ const Calc = (() => {
   }
   const todayIso = () => { const d = new Date(); return d.getFullYear()+'-'+p2(d.getMonth()+1)+'-'+p2(d.getDate()); };
   /* اعتبارسنجی مستقل تاریخ ISO؛ توابع تبدیل شمسیِ آزموده‌شده تغییری نکرده‌اند. */
-  const isValidIso = value => { if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false; const d = new Date(value + 'T00:00:00Z'); return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value; };
+  const _ISO_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+  const _MDAYS = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  const isValidIso = value => {
+    if (typeof value !== 'string' || value.length !== 10) return false;
+    const m = _ISO_RE.exec(value);
+    if (!m) return false;
+    const y = +m[1], mo = +m[2], d = +m[3];
+    if (mo < 1 || mo > 12 || d < 1) return false;
+    const max = mo === 2 && ((y % 4 === 0 && y % 100 !== 0) || y % 400 === 0) ? 29 : _MDAYS[mo];
+    return d <= max;
+  };
   const monthKey = iso => isoToJ(iso).slice(0, 7); // مثل 1405/09
   /* جمع روز به تاریخ میلادی ISO */
   const addDays = (iso, n) => { const [y,m,d] = iso.split('-').map(Number); const x = new Date(Date.UTC(y, m-1, d+n)); return x.getUTCFullYear()+'-'+p2(x.getUTCMonth()+1)+'-'+p2(x.getUTCDate()); };

@@ -29,12 +29,14 @@ function budgetSummary() {
   const budgets = st.budgets && typeof st.budgets === 'object' ? st.budgets : {};
   const keys = Object.keys(budgets).filter(k => Number.isSafeInteger(budgets[k]) && budgets[k] > 0);
   if (!keys.length) return [];
-  const mk = currentMonthKeyJ();
+  const [jy, jm] = currentMonthKeyJ().split('-').map(Number);
+  const gStart = Calc.toGregorian(jy, jm, 1), gEnd = Calc.toGregorian(jy, jm, Calc.monthDaysJ(jy, jm));
+  const p2 = n => String(n).padStart(2, '0');
+  const startIso = `${gStart[0]}-${p2(gStart[1])}-${p2(gStart[2])}`;
+  const endIso = `${gEnd[0]}-${p2(gEnd[1])}-${p2(gEnd[2])}`;
   const spent = {};
   for (const t of (st.transactions || [])) {
-    if (!t || t.voidedAt || t.type !== 'expense' || !t.date || !Calc.isValidIso(t.date)) continue;
-    const [ty, tm] = Calc.toJalali(+t.date.slice(0, 4), +t.date.slice(5, 7), +t.date.slice(8, 10));
-    if (`${ty}-${String(tm).padStart(2, '0')}` !== mk) continue;
+    if (!t || t.voidedAt || t.type !== 'expense' || !t.date || t.date < startIso || t.date > endIso || !Calc.isValidIso(t.date)) continue;
     const cat = String(t.category || '').trim();
     if (cat && Number.isSafeInteger(t.amount) && t.amount > 0) {
       const next = (spent[cat] || 0) + t.amount;
@@ -103,9 +105,9 @@ function recurringCard() {
         <div class="rec-head"><b>${esc(r.title)}</b>${due ? '<span class="st chip-warn">سررسید رسیده</span>' : '<span class="st chip-muted">' + (r.period === 'weekly' ? 'هفتگی' : 'ماهانه') + '</span>'}</div>
         <div class="rec-meta"><span>${r.kind === 'income' ? 'درآمد' : 'هزینه'} · ${money(r.amount)} · ${esc(Accounts.name(r.accountId))}</span><span>سررسید: ${Calc.isoToJ(r.nextDate)}</span></div>
         <div class="rec-actions">
-          <button type="button" class="p" data-action="record-recurring" data-id="${r.id}">ثبت این دوره</button>
-          <button type="button" data-action="edit-rec" data-id="${r.id}">ویرایش</button>
-          <button type="button" class="d" data-action="del-recurring" data-id="${r.id}">حذف</button>
+          <button type="button" class="p" data-action="record-recurring" data-id="${esc(r.id)}">ثبت این دوره</button>
+          <button type="button" data-action="edit-rec" data-id="${esc(r.id)}">ویرایش</button>
+          <button type="button" class="d" data-action="del-recurring" data-id="${esc(r.id)}">حذف</button>
         </div>
       </div>`;
     }).join('')}</div>` : '<p class="info-note">تراکنش دوره‌ای ثبت نشده است.</p>'}
@@ -130,10 +132,10 @@ function goalsCard() {
         <progress class="budget-progress" value="${pct}" max="100" aria-label="پیشرفت هدف ${esc(g.title)}"></progress>
         <div class="goal-meta"><span>${money(g.saved)} از ${money(g.target)}</span><span>مانده: ${money(rem)}</span></div>
         <div class="goal-actions">
-          <button type="button" class="p" data-action="topup-goal" data-id="${g.id}">افزودن پس‌انداز</button>
-          <button type="button" data-action="withdraw-goal" data-id="${g.id}"${g.saved > 0 ? '' : ' disabled'}>برداشت از پس‌انداز</button>
-          <button type="button" data-action="edit-goal" data-id="${g.id}">ویرایش</button>
-          <button type="button" class="d" data-action="del-goal" data-id="${g.id}">حذف</button>
+          <button type="button" class="p" data-action="topup-goal" data-id="${esc(g.id)}">افزودن پس‌انداز</button>
+          <button type="button" data-action="withdraw-goal" data-id="${esc(g.id)}"${g.saved > 0 ? '' : ' disabled'}>برداشت از پس‌انداز</button>
+          <button type="button" data-action="edit-goal" data-id="${esc(g.id)}">ویرایش</button>
+          <button type="button" class="d" data-action="del-goal" data-id="${esc(g.id)}">حذف</button>
         </div>
       </div>`;
     }).join('')}</div>` : '<p class="info-note">هنوز هدف پس‌اندازی ثبت نشده است.</p>'}
@@ -197,13 +199,19 @@ function dashboard() {
   <div class="card"><b>آخرین تراکنش‌ها</b>${txTable(Tx.sorted().slice(0, 8), false)}</div>`;
 }
 
-function txTable(list, del = true) {
+function txTable(list, del = true, groupByDay = true) {
   if (!list.length) return '<p>تراکنشی ثبت نشده است.</p>';
+  const todayIso = Calc.todayIso();
+  const yestIso = Calc.addDays(todayIso, -1);
+  let lastDate = '';
   return `<div class="tx-list">${list.map(t => {
+    const dayHead = groupByDay && t.date && t.date !== lastDate
+      ? (() => { lastDate = t.date; const j = Calc.isoToJ(t.date); const lbl = t.date === todayIso ? `امروز — ${j}` : t.date === yestIso ? `دیروز — ${j}` : j; return `<div class="tx-day-head">${lbl}</div>`; })()
+      : '';
     const amtCls = Calc.IN_TYPES.includes(t.type) ? 'pos' : t.type === 'transfer' ? '' : 'neg';
     const accText = esc(Accounts.name(t.accountId)) + (t.toAccountId ? ' ← ' + esc(Accounts.name(t.toAccountId)) : '');
-    const actions = del ? `<div class="tx-actions">${t.goalOf && !t.voidedAt ? `<button type="button" class="d" data-action="void-goal-tx" data-id="${t.id}">ابطال</button>` : ''}${Tx.editable(t) ? `<button type="button" data-action="edit-tx" data-id="${t.id}">ویرایش</button>` : ''}${Tx.canVoid(t) ? `<button type="button" class="d" data-action="void-tx" data-id="${t.id}">ابطال</button>` : t.voidedAt ? '<span class="tag">ابطال‌شده</span>' : ''}</div>` : '';
-    return `<details class="tx-item${t.voidedAt ? ' tx-voided' : ''}">
+    const actions = del ? `<div class="tx-actions">${t.goalOf && !t.voidedAt ? `<button type="button" class="d" data-action="void-goal-tx" data-id="${esc(t.id)}">ابطال</button>` : ''}${Tx.editable(t) ? `<button type="button" data-action="edit-tx" data-id="${esc(t.id)}">ویرایش</button>` : ''}${Tx.canVoid(t) ? `<button type="button" class="d" data-action="void-tx" data-id="${esc(t.id)}">ابطال</button>` : t.voidedAt ? '<span class="tag">ابطال‌شده</span>' : ''}</div>` : '';
+    return `${dayHead}<details class="tx-item${t.voidedAt ? ' tx-voided' : ''}">
       <summary class="tx-sum">
         <span class="tx-date">${Calc.isoToJ(t.date)}</span>
         <span class="tx-title">${esc(t.title)}<small>${esc(t.category || Tx.LABEL[t.type] || '')}</small></span>
@@ -262,7 +270,7 @@ function transactions() {
     ${TXF.to ? `<span class="txf-chip">تا ${esc(TXF.to)}</span>` : ''}
     <button type="button" class="txf-reset-link" data-action="clear-tx-filter">پاک‌کردن</button>
   </div>` : '';
-  const txAccOpts = Accounts.all(true).map(a => `<option value="${a.id}" ${TXF.accountId === a.id ? 'selected' : ''}>${esc(a.name)}${a.archived ? ' (بایگانی)' : ''}</option>`).join('');
+  const txAccOpts = Accounts.all(true).map(a => `<option value="${esc(a.id)}" ${TXF.accountId === a.id ? 'selected' : ''}>${esc(a.name)}${a.archived ? ' (بایگانی)' : ''}</option>`).join('');
   const filterBar = `<details class="txf"${activeCount ? ' open' : ''}>
     <summary class="txf-toggle">${UI.icon('settings', 16)}<span>فیلتر</span>${activeCount ? `<span class="txf-badge">${activeCount}</span>` : ''}</summary>
     <form class="txf-panel" data-submit="apply-tx-filter">
@@ -294,14 +302,14 @@ function transactions() {
   <div class="edit-banner form-span-all">در حال ویرایش تراکنش — پس از ذخیره یا انصراف، حالت ویرایش بسته می‌شود.</div>
   <label>نوع<select name="type" id="txType" data-change="tx-type-change">${Object.entries(Tx.LABEL).filter(([k]) => Tx.BASIC.includes(k)).map(([k, l]) => `<option value="${k}" ${v.type === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
   <label>عنوان<input name="title" value="${esc(v.title)}" maxlength="160" required></label>
-  <label>مبلغ<input name="amount" value="${v.amount}" inputmode="numeric" required></label>
+  <label>مبلغ<input name="amount" id="txAmountInp" value="${v.amount}" inputmode="numeric" required><div class="amt-chips"><button type="button" class="amt-chip" data-action="add-amt-chip" data-amt="100000">+۱۰۰٬۰۰۰</button><button type="button" class="amt-chip" data-action="add-amt-chip" data-amt="500000">+۵۰۰٬۰۰۰</button><button type="button" class="amt-chip" data-action="add-amt-chip" data-amt="1000000">+۱٬۰۰۰٬۰۰۰</button></div></label>
   <label>تاریخ شمسی<input name="date" value="${Calc.isoToJ(v.date)}"></label>
   <label>حساب<select name="accountId">${accSel(v.accountId)}</select></label>
   <label id="toAccWrap" class="${v.type === 'transfer' ? '' : 'hidden'}">حساب مقصد (فقط انتقال)<select name="toAccountId"><option value="">—</option>${v.toAccountId ? accSel(v.toAccountId) : accOpts(false)}</select></label>
   <label>دسته<input name="category" list="catlist" value="${esc(v.category)}" maxlength="80"></label><datalist id="catlist">${cats}</datalist>
   <label>شماره پیگیری<input name="ref" value="${esc(v.ref)}" maxlength="80" data-latin></label>
   <button type="submit" class="p">ذخیره ویرایش</button><button type="button" data-action="cancel-edit-tx">انصراف</button></form></div>` : '';
-  return `${editForm}<div class="card"><b>دفتر تراکنش‌ها</b><label class="toggle-row"><input type="checkbox" ${SHOW_VOIDED ? 'checked' : ''} data-change="toggle-voided"> نمایش ابطال‌شده‌ها</label>${filterBar}${txTable(list)}${pager}</div>`;
+  return `${editForm}<div class="card"><div class="flex-row"><b>دفتر تراکنش‌ها</b></div><div class="mt-6 flex-row"><button type="button" class="p" data-action="quick-menu">+ تراکنش جدید</button><label class="toggle-row"><input type="checkbox" ${SHOW_VOIDED ? 'checked' : ''} data-change="toggle-voided"> نمایش ابطال‌شده‌ها</label></div>${filterBar}${txTable(list, true, !(TXF.sort && TXF.sort.startsWith('amount')))}${pager}</div>`;
 }
 
 function accounts() {
@@ -316,9 +324,9 @@ function accounts() {
   </form><p class="info-note">حساب‌های نوع «اعتباری» می‌توانند موجودی منفی داشته باشند (خط اعتباری). سایر حساب‌ها از قانون اضافه‌برداشت پیروی می‌کنند.</p></div>
   <div class="card tw">
     <label class="toggle-row"><input type="checkbox" ${SHOW_ARCHIVED_ACC ? 'checked' : ''} data-change="toggle-archived-acc"> نمایش حساب‌های بایگانی‌شده</label>
-    <table><tr><th>نام</th><th>نوع</th><th>موجودی فعلی</th><th>وضعیت</th><th></th></tr>
+    <table><thead><tr><th scope="col">نام</th><th scope="col">نوع</th><th scope="col">موجودی فعلی</th><th scope="col">وضعیت</th><th scope="col"></th></tr></thead><tbody>
     ${all.map(x => `<tr><td>${esc(x.name)}</td><td>${esc(Accounts.TYPES[x.type] || x.type)}</td><td>${money(Accounts.balance(x))}</td><td>${x.archived ? '<span class="st chip-muted">بایگانی</span>' : '<span class="st chip-ok">فعال</span>'}</td><td><button type="button" data-action="rename-acc" data-id="${x.id}">تغییر نام</button> <button type="button" data-action="archive-acc" data-id="${x.id}" data-flag="${x.archived ? '0' : '1'}">${x.archived ? 'بازگردانی' : 'بایگانی'}</button> <button type="button" class="d" data-action="del-acc" data-id="${x.id}">حذف</button></td></tr>`).join('') || '<tr><td colspan="5">حسابی ثبت نشده است.</td></tr>'}
-  </table></div>`;
+  </tbody></table></div>`;
 }
 
 function settings() {
@@ -334,6 +342,7 @@ function settings() {
     <label>هشدار افت سرمایه نقد (۰ تا ۱۰۰ درصد)<input name="dropPct" value="${dropVal}" inputmode="numeric"></label>
     <label>اجازه اضافه‌برداشت (موجودی منفی)<select name="allowOverdraft"><option value="false" ${!s.allowOverdraft ? 'selected' : ''}>خیر</option><option value="true" ${s.allowOverdraft ? 'selected' : ''}>بله</option></select></label>
     <button type="submit" class="p">ذخیره</button>
+    <button type="button" data-action="toggle-hc" aria-pressed="${getTheme() === 'hc'}">${getTheme() === 'hc' ? 'خروج از کنتراست بالا' : 'حالت کنتراست بالا (High Contrast)'}</button>
   </form></div>
   <div class="card"><b>ظرفیت ذخیره‌سازی</b>
     <p class="info-note">مصرف تخمینی localStorage: ${Math.round(st.bytes / 1024)} کیلوبایت (${st.pct}٪ از سقف تقریبی ۵ مگابایت).${st.nearLimit ? ' <b>هشدار: ظرفیت نزدیک به تکمیل است! پشتیبان بگیرید.</b>' : ''}</p>
@@ -353,7 +362,7 @@ function settings() {
     <p class="info-note">حداکثر حجم فایل ورودی: ۱۰ مگابایت. پیش از بازیابی، نسخه پشتیبان خودکار درون localStorage ذخیره می‌شود.</p>
   </div>
   <div class="card"><b>امنیت محلی (PIN)</b>
-    <p class="info-note">وضعیت قفل پین: ${pinSet ? 'فعال' : 'غیرفعال'}. هش با PBKDF2-SHA256 در همین مرورگر ذخیره می‌شود (کلید در همین دستگاه است و امنیت در سطح سرور نیست).</p>
+    <p class="info-note"><b>قفل پین (فقط UI):</b> ${pinSet ? 'فعال' : 'غیرفعال'} — فقط نمایش رابط کاربری را قفل می‌کند و داده را رمز نمی‌کند. <b>رمزنگاری داده‌ها (Vault):</b> ${Vault.active() ? 'فعال (AES-GCM)' : 'غیرفعال — برای محافظت واقعی از داده‌ها در برابر دسترسی محلی توصیه می‌شود آن را فعال کنید'}.</p>
     <div class="mt-8">
       <button type="button" data-action="vault-toggle">${Vault.active() ? 'خاموش کردن رمزنگاری داده‌ها' : 'رمزنگاری داده‌ها'}</button>
       <button type="button" data-action="set-pin">${pinSet ? 'تغییر پین' : 'فعال‌سازی پین'}</button>
@@ -370,10 +379,17 @@ function settings() {
   </div>
   ${(() => {
     const logs = (DB.get().audit || []).slice(-30).reverse();
-    return `<div class="card"><details class="txf"><summary class="txf-toggle">آخرین فعالیت‌ها (${logs.length})</summary>
-    <div class="tw mt-8"><table><tr><th>تاریخ</th><th>عملیات</th><th>جزئیات</th></tr>
+    let errLogs = [];
+    try { errLogs = JSON.parse(localStorage.getItem(ERR_LOG_KEY) || '[]').slice(-20).reverse(); } catch (_) {}
+    const errCard = errLogs.length ? `<div class="card"><details class="txf"><summary class="txf-toggle">گزارش خطاهای محلی (${errLogs.length})</summary>
+    <div class="mt-8"><button type="button" class="d" data-action="clear-err-log">پاک‌سازی گزارش خطا</button></div>
+    <div class="tw mt-8"><table><thead><tr><th scope="col">تاریخ</th><th scope="col">نوع</th><th scope="col">پیام</th></tr></thead><tbody>
+    ${errLogs.map(x => `<tr><td data-latin>${esc(String(x.at || '').slice(0, 19).replace('T', ' '))}</td><td data-latin>${esc(x.kind)}</td><td>${esc(x.msg)}</td></tr>`).join('')}
+    </tbody></table></div></details></div>` : '';
+    return `<div class="card"><details class="txf"><summary class="txf-toggle">آخرین فعالیت‌ها (${logs.length} مورد اخیر از سقف ۵۰۰ رویداد)</summary>
+    <div class="tw mt-8"><table><thead><tr><th scope="col">تاریخ</th><th scope="col">عملیات</th><th scope="col">جزئیات</th></tr></thead><tbody>
     ${logs.map(a => `<tr><td data-latin>${esc(String(a.at || '').slice(0, 19).replace('T', ' '))}</td><td data-latin>${esc(a.action)}</td><td>${esc(a.detail)}</td></tr>`).join('') || '<tr><td colspan="3">موردی نیست</td></tr>'}
-    </table></div></details></div>`;
+    </tbody></table></div></details></div>` + errCard;
   })()}`;
 }
 
@@ -412,11 +428,11 @@ function instPage() {
       ${c.profit ? `<div>سود قرارداد: ${money(c.profit)} | تحقق‌یافته: ${money(Inst.realized(c))}</div>` : ''}
       <div>پرداخت‌شده: ${money(x.paid)} (${x.paidCount} قسط) | مانده: <b class="${x.remaining ? 'neg' : 'pos'}">${money(x.remaining)}</b> (${x.remCount} قسط)</div>
       <div class="mt-6">
-        <button type="button" data-action="toggle-contract" data-id="${c.id}">${open ? 'بستن' : 'جزئیات'}</button>
-        <button type="button" data-action="edit-contract" data-id="${c.id}">ویرایش</button>
-        ${c.prepayReceived === 0 || c.installments.some(i => i.discount) ? `<button type="button" data-action="reset-disc" data-id="${c.id}">حذف تخفیف‌ها</button>` : ''}
-        <button type="button" class="d" data-action="del-contract" data-id="${c.id}">حذف</button>
-        ${hasActivePrepay ? `<button type="button" class="d" data-action="void-prepay" data-id="${c.id}">ابطال پیش‌پرداخت</button>` : (c.prepay > 0 && c.prepayRegistered === false ? `<button type="button" class="g" data-action="register-prepay" data-id="${c.id}">ثبت مجدد پیش‌پرداخت</button>` : '')}
+        <button type="button" data-action="toggle-contract" data-id="${esc(c.id)}">${open ? 'بستن' : 'جزئیات'}</button>
+        <button type="button" data-action="edit-contract" data-id="${esc(c.id)}">ویرایش</button>
+        ${c.prepayReceived === 0 || c.installments.some(i => i.discount) ? `<button type="button" data-action="reset-disc" data-id="${esc(c.id)}">حذف تخفیف‌ها</button>` : ''}
+        <button type="button" class="d" data-action="del-contract" data-id="${esc(c.id)}">حذف</button>
+        ${hasActivePrepay ? `<button type="button" class="d" data-action="void-prepay" data-id="${esc(c.id)}">ابطال پیش‌پرداخت</button>` : (c.prepay > 0 && c.prepayRegistered === false ? `<button type="button" class="g" data-action="register-prepay" data-id="${esc(c.id)}">ثبت مجدد پیش‌پرداخت</button>` : '')}
       </div>
       ${open ? contractDetail(c, opts, j) : ''}
     </div>`;
@@ -428,14 +444,14 @@ function contractDetail(c, opts, j) {
   return `<div class="mt-10"><form class="f" data-submit="noop">
     <label>حساب پرداخت/دریافت<select id="payAcc">${opts}</select></label>
     <label>تاریخ شمسی<input id="payDate" value="${j}"></label>
-    <button type="button" class="p" data-action="pay-multi" data-id="${c.id}">پرداخت چند قسط هم‌زمان</button>
-    <button type="button" data-action="settle-c" data-id="${c.id}">تسویه زودتر با تخفیف</button>
+    <button type="button" class="p" data-action="pay-multi" data-id="${esc(c.id)}">پرداخت چند قسط هم‌زمان</button>
+    <button type="button" data-action="settle-c" data-id="${esc(c.id)}">تسویه زودتر با تخفیف</button>
   </form>
-  <div class="tw"><table><tr><th>#</th><th>مبلغ</th><th>سررسید</th><th>جریمه</th><th>پرداخت‌شده</th><th>مانده</th><th>وضعیت</th><th></th></tr>
+  <div class="tw"><table><thead><tr><th scope="col">#</th><th scope="col">مبلغ</th><th scope="col">سررسید</th><th scope="col">جریمه</th><th scope="col">پرداخت‌شده</th><th scope="col">مانده</th><th scope="col">وضعیت</th><th scope="col"></th></tr></thead><tbody>
   ${c.installments.map(i => `<tr><td>${i.n}</td><td>${money(i.amount)}</td><td>${Calc.isoToJ(i.due)}</td><td>${money(i.penalty || 0)}</td><td>${money(Inst.paid(i))}</td><td>${money(Inst.rem(i))}</td><td>${UI.statusChip(Inst.status(i))}</td>
-    <td><button type="button" data-action="pay-inst" data-id="${c.id}" data-n="${i.n}">پرداخت</button> <button type="button" data-action="pen-inst" data-id="${c.id}" data-n="${i.n}">جریمه</button> ${i.penalty ? `<button type="button" data-action="clear-pen" data-id="${c.id}" data-n="${i.n}">حذف جریمه</button>` : ''} <button type="button" data-action="due-inst" data-id="${c.id}" data-n="${i.n}">تغییر سررسید</button> <button type="button" class="d" data-action="canc-inst" data-id="${c.id}" data-n="${i.n}">لغو</button></td></tr>
-    ${(i.payments || []).filter(p => !p.voidedAt).map(p => `<tr><td colspan="7" class="fs-12 text-mut">پرداخت ${Calc.isoToJ(p.date)}: ${money(p.amount)}</td><td><button type="button" class="d" data-action="void-inst-pay" data-id="${c.id}" data-n="${i.n}" data-pid="${p.id}">ابطال</button></td></tr>`).join('')}`).join('')}
-  </table></div></div>`;
+    <td><button type="button" data-action="pay-inst" data-id="${esc(c.id)}" data-n="${i.n}">پرداخت</button> <button type="button" data-action="pen-inst" data-id="${esc(c.id)}" data-n="${i.n}">جریمه</button> ${i.penalty ? `<button type="button" data-action="clear-pen" data-id="${esc(c.id)}" data-n="${i.n}">حذف جریمه</button>` : ''} <button type="button" data-action="due-inst" data-id="${esc(c.id)}" data-n="${i.n}">تغییر سررسید</button> <button type="button" class="d" data-action="canc-inst" data-id="${esc(c.id)}" data-n="${i.n}">لغو</button></td></tr>
+    ${(i.payments || []).filter(p => !p.voidedAt).map(p => `<tr><td colspan="7" class="fs-12 text-mut">پرداخت ${Calc.isoToJ(p.date)}: ${money(p.amount)}</td><td><button type="button" class="d" data-action="void-inst-pay" data-id="${esc(c.id)}" data-n="${i.n}" data-pid="${p.id}">ابطال</button></td></tr>`).join('')}`).join('')}
+  </tbody></table></div></div>`;
 }
 const pctx = () => ({ acc: $('#payAcc') ? $('#payAcc').value : '', date: $('#payDate') ? Calc.jToIso($('#payDate').value) : Calc.todayIso() });
 
@@ -450,7 +466,7 @@ function debtAlert() {
 }
 function debtsPage() {
   const nq = Calc.normText(q);
-  const tbl = k => `<div class="card tw"><b>${k === 'recv' ? 'مطالبات' : 'بدهی‌ها'}</b><table><tr><th>طرف حساب</th><th>کل</th><th>${k === 'recv' ? 'دریافت‌شده' : 'پرداخت‌شده'}</th><th>مانده</th><th>سررسید</th><th>وضعیت</th><th></th></tr>${Debts.all(k).filter(d => !nq || Calc.normText(d.party).includes(nq)).map(d => `<tr><td>${esc(d.party)}</td><td>${money(d.total)}</td><td>${money(Debts.paid(d))}</td><td>${money(Debts.rem(d))}</td><td>${d.due ? Calc.isoToJ(d.due) : '—'}</td><td>${UI.statusChip(Debts.status(d))}</td><td><button type="button" data-action="edit-debt" data-id="${d.id}">ویرایش</button> <button type="button" data-action="pay-debt" data-id="${d.id}">${k === 'recv' ? 'ثبت وصول' : 'ثبت پرداخت'}</button> ${Debts.rem(d) > 0 ? `<button type="button" data-action="copy-debt" data-id="${d.id}">کپی یادآوری</button> ` : ''}<button type="button" class="d" data-action="del-debt" data-id="${d.id}">حذف</button></td></tr>${(d.payments || []).map(p => `<tr><td colspan="6">پرداخت ${Calc.isoToJ(p.date)} — ${money(p.amount)} ${p.voidedAt ? '<span class="tag">ابطال‌شده</span>' : ''}</td><td>${!p.voidedAt ? `<button type="button" class="d" data-action="void-debt-pay" data-id="${d.id}" data-pid="${p.id}">ابطال پرداخت</button>` : ''}</td></tr>`).join('')}`).join('')}</table></div>`;
+  const tbl = k => `<div class="card tw"><b>${k === 'recv' ? 'مطالبات' : 'بدهی‌ها'}</b><table><thead><tr><th scope="col">طرف حساب</th><th scope="col">کل</th><th scope="col">${k === 'recv' ? 'دریافت‌شده' : 'پرداخت‌شده'}</th><th scope="col">مانده</th><th scope="col">سررسید</th><th scope="col">وضعیت</th><th scope="col"></th></tr></thead><tbody>${Debts.all(k).filter(d => !nq || Calc.normText(d.party).includes(nq)).map(d => `<tr><td>${esc(d.party)}</td><td>${money(d.total)}</td><td>${money(Debts.paid(d))}</td><td>${money(Debts.rem(d))}</td><td>${d.due ? Calc.isoToJ(d.due) : '—'}</td><td>${UI.statusChip(Debts.status(d))}</td><td><button type="button" data-action="edit-debt" data-id="${d.id}">ویرایش</button> <button type="button" data-action="pay-debt" data-id="${d.id}">${k === 'recv' ? 'ثبت وصول' : 'ثبت پرداخت'}</button> ${Debts.rem(d) > 0 ? `<button type="button" data-action="copy-debt" data-id="${d.id}">کپی یادآوری</button> ` : ''}<button type="button" class="d" data-action="del-debt" data-id="${d.id}">حذف</button></td></tr>${(d.payments || []).map(p => `<tr><td colspan="6">پرداخت ${Calc.isoToJ(p.date)} — ${money(p.amount)} ${p.voidedAt ? '<span class="tag">ابطال‌شده</span>' : ''}</td><td>${!p.voidedAt ? `<button type="button" class="d" data-action="void-debt-pay" data-id="${d.id}" data-pid="${p.id}">ابطال پرداخت</button>` : ''}</td></tr>`).join('')}`).join('')}</tbody></table></div>`;
   return `<div class="card"><form class="f" data-submit="add-debt" data-preserve="debtForm">
     <label>نوع<select name="kind"><option value="recv">مطالبه (باید دریافت کنم)</option><option value="pay">بدهی (باید بپردازم)</option></select></label>
     <label>نام طرف حساب<input name="party" maxlength="120" required></label>
@@ -470,7 +486,7 @@ function repFilter() {
   return { from: cv(RF.from), to: cv(RF.to), type: RF.type, category: RF.category.trim(), accountId: RF.accountId, party: RF.party.trim(), status: RF.status.trim() };
 }
 function reportsPage() {
-  const sel = (n, o, blank) => `<select name="${n}">${blank ? '<option value="">' + blank + '</option>' : ''}${Object.entries(o).map(([k, v]) => `<option value="${k}" ${RF[n] === k ? 'selected' : ''}>${v}</option>`).join('')}</select>`;
+  const sel = (n, o, blank) => `<select name="${esc(n)}">${blank ? '<option value="">' + esc(blank) + '</option>' : ''}${Object.entries(o).map(([k, v]) => `<option value="${esc(k)}" ${RF[n] === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>`;
   const accs = Object.fromEntries(Accounts.all(true).map(a => [a.id, a.name + (a.archived ? ' (بایگانی)' : '')]));
   let filterErr = '';
   try { lastRes = Rep.run(RF.id, repFilter()); }
@@ -500,7 +516,7 @@ function reportsPage() {
     <button type="button" data-action="exp-rep" data-kind="csv">CSV</button>
     <button type="button" data-action="exp-rep" data-kind="xls" title="جدول HTML با پسوند .xls (فایل XLSX باینری نیست؛ برای داده حساس از CSV استفاده کنید)">جدول HTML (.xls)</button>
   </div></div>
-  <div class="card"><b>${esc(r.title)}</b> <small>(${esc(DB.get().settings.unit)}) ${RF.from || RF.to ? '| بازه: ' + esc(RF.from || '…') + ' تا ' + esc(RF.to || '…') : ''}</small><div class="tw"><table><tr>${r.cols.map(c => `<th>${esc(c)}</th>`).join('')}</tr>${r.rows.map(x => `<tr>${x.map(c => `<td>${esc(Rep.cell(c))}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${r.cols.length}">داده‌ای یافت نشد</td></tr>`}${r.foot ? `<tr>${r.foot.map(c => `<th>${esc(Rep.cell(c))}</th>`).join('')}</tr>` : ''}</table></div></div>`;
+  <div class="card"><b>${esc(r.title)}</b> <small>(${esc(DB.get().settings.unit)}) ${RF.from || RF.to ? '| بازه: ' + esc(RF.from || '…') + ' تا ' + esc(RF.to || '…') : ''}</small><div class="tw"><table><thead><tr>${r.cols.map(c => `<th scope="col">${esc(c)}</th>`).join('')}</tr></thead><tbody>${r.rows.map(x => `<tr>${x.map(c => `<td>${esc(Rep.cell(c))}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${r.cols.length}">داده‌ای یافت نشد</td></tr>`}${r.foot ? `<tr>${r.foot.map(c => `<th scope="row">${esc(Rep.cell(c))}</th>`).join('')}</tr>` : ''}</tbody></table></div></div>`;
 }
 function expRep(kind) {
   if (!lastRes) return;
@@ -523,7 +539,7 @@ function calendarPage() {
   return `<div class="card"><div class="noprint flex-row-sm"><button type="button" data-action="cal-go" data-delta="-1">قبلی</button> <b>${Cal.MN[CAL.m - 1]} ${CAL.y}</b> <button type="button" data-action="cal-go" data-delta="1">بعدی</button></div>
     <div class="cal">${['ش', 'ی', 'د', 'س', 'چ', 'پ', 'ج'].map(h => `<div class="h">${h}</div>`).join('')}${cells.join('')}</div>
     <small><span class="dot k-inst-in"></span> دریافت <span class="dot k-inst-out"></span> پرداخت (کم‌رنگ: برنامه‌ریزی‌شده)</small></div>
-    <div class="card"><b>رویدادهای ${Calc.isoToJ(CAL.sel)}</b>${sel.length ? `<div class="tw"><table>${sel.map(e => `<tr><td>${Cal.KIND[e.kind]}</td><td>${esc(e.text)}</td><td>${money(e.amount)}</td><td>${e.pid ? `<button type="button" data-action="real-plan" data-id="${e.pid}">ثبت واقعی</button> <button type="button" class="d" data-action="del-plan" data-id="${e.pid}">حذف</button>` : ''}</td></tr>`).join('')}</table></div>` : '<p>رویدادی نیست.</p>'}</div>
+    <div class="card"><b>رویدادهای ${Calc.isoToJ(CAL.sel)}</b>${sel.length ? `<div class="tw"><table><thead><tr><th scope="col">نوع</th><th scope="col">عنوان</th><th scope="col">مبلغ</th><th scope="col"></th></tr></thead><tbody>${sel.map(e => `<tr><td>${Cal.KIND[e.kind]}</td><td>${esc(e.text)}</td><td>${money(e.amount)}</td><td>${e.pid ? `<button type="button" data-action="real-plan" data-id="${e.pid}">ثبت واقعی</button> <button type="button" class="d" data-action="del-plan" data-id="${e.pid}">حذف</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p>رویدادی نیست.</p>'}</div>
     <div class="card"><b>افزودن برنامه مالی</b><form class="f" data-submit="add-plan">
       <label>نوع<select name="kind"><option value="income">درآمد برنامه‌ریزی‌شده</option><option value="expense">هزینه برنامه‌ریزی‌شده</option></select></label>
       <label>عنوان<input name="title" maxlength="160" required></label>
@@ -561,7 +577,7 @@ function chartsBlock() {
     ${card('وضعیت اقساط', Charts.donut(Charts.installmentStatus()))}
     ${card('سهم دسته‌های هزینه', Charts.donut(Charts.expenseShare()))}
   </div>
-  <div class="card tw"><b>عملکرد ماه جاری نسبت به ماه قبل</b><table><tr><th></th><th>ماه جاری</th><th>ماه قبل (${c.prevKey})</th><th>تغییر</th></tr>${row('درآمد', c.cur.i, c.prev.i)}${row('هزینه', c.cur.e, c.prev.e)}${row('سود/زیان عملیاتی', c.cur.n, c.prev.n)}</table></div>`;
+  <div class="card tw"><b>عملکرد ماه جاری نسبت به ماه قبل</b><table><thead><tr><th scope="col"></th><th scope="col">ماه جاری</th><th scope="col">ماه قبل (${c.prevKey})</th><th scope="col">تغییر</th></tr></thead><tbody>${row('درآمد', c.cur.i, c.prev.i)}${row('هزینه', c.cur.e, c.prev.e)}${row('سود/زیان عملیاتی', c.cur.n, c.prev.n)}</tbody></table></div>`;
 }
 
 /* ===== سرمایه و دارایی ===== */
@@ -598,10 +614,10 @@ function capitalPage() {
     </form>
     <p class="info-note">دارایی‌های نقدی و بانکی برای جلوگیری از شمارش مضاعف باید در بخش «حساب‌ها» ثبت شوند و از جمع دارایی‌های غیرنقدی مستثنی هستند.</p>
   </div>
-  <div class="card tw"><b>دارایی‌ها</b><table><tr><th>عنوان</th><th>نوع</th><th>اولیه</th><th>فعلی</th><th>سود/زیان</th><th></th></tr>
+  <div class="card tw"><b>دارایی‌ها</b><table><thead><tr><th scope="col">عنوان</th><th scope="col">نوع</th><th scope="col">اولیه</th><th scope="col">فعلی</th><th scope="col">سود/زیان</th><th scope="col"></th></tr></thead><tbody>
   ${assets.map(a => `<tr><td>${esc(a.title)}</td><td>${esc(Capital.ATYPES[a.type] || a.type)}</td><td>${money(a.initial)}</td><td>${money(a.current)}</td><td class="${Capital.pl(a) >= 0 ? 'pos' : 'neg'}">${money(Capital.pl(a))}</td>
-    <td><button type="button" data-action="set-asset-val" data-id="${a.id}">تغییر ارزش</button> <button type="button" class="d" data-action="del-asset" data-id="${a.id}">حذف</button></td></tr>`).join('') || '<tr><td colspan="6">دارایی ثبت نشده</td></tr>'}
-  </table></div>${goalsCard()}`;
+    <td><button type="button" data-action="set-asset-val" data-id="${esc(a.id)}">تغییر ارزش</button> <button type="button" class="d" data-action="del-asset" data-id="${esc(a.id)}">حذف</button></td></tr>`).join('') || '<tr><td colspan="6">دارایی ثبت نشده</td></tr>'}
+  </tbody></table></div>${goalsCard()}`;
 }
 
 /* ===== دسترسی سریع با نقش dialog، تله فوکوس، Escape و قفل اسکرول (P2-3) ===== */

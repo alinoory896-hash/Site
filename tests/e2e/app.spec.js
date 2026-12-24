@@ -56,3 +56,31 @@ test('هم‌زمانی دو تب: بازخوانی تغییر تب دیگر', a
   await expect(p2.locator('table')).toContainText('حساب تب اول');
   await ctx.close();
 });
+
+test('تنظیمات: نمایش تفاوت PIN و Vault، حالت کنتراست بالا و بررسی axe', async ({ page }) => {
+  await page.goto(URL);
+  await page.click('a[data-id="settings"]');
+  await expect(page.locator('#view')).toContainText('قفل پین (فقط UI)');
+  await expect(page.locator('#view')).toContainText('رمزنگاری داده‌ها (Vault)');
+  const hcBtn = page.locator('button[data-action="toggle-hc"]');
+  await hcBtn.click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'hc');
+  await expect(hcBtn).toHaveAttribute('aria-pressed', 'true');
+  const results = await new AxeBuilder({ page }).analyze();
+  expect(results.violations).toEqual([]);
+});
+
+test('ثبت سریع: چیپ‌های مبلغ و کنترل سرصفحه روزانه', async ({ page }) => {
+  await page.goto(URL);
+  await page.click('a[data-id="accounts"]');
+  await page.fill('form[data-submit="add-acc"] input[name="name"]', 'بانک چیپ');
+  await page.fill('form[data-submit="add-acc"] input[name="opening"]', '500000');
+  await page.click('form[data-submit="add-acc"] button[type="submit"]');
+  await page.click('#fab');
+  await page.click('button[data-q="expense"]');
+  await page.fill('.ov form input[name="title"]', 'خرید سریع');
+  await page.click('.ov .amt-chip[data-amt="100000"]');
+  await page.click('.ov form button[type="submit"]');
+  await page.click('a[data-id="transactions"]');
+  await expect(page.locator('.tx-day-head').first()).toContainText('امروز');
+});

@@ -149,7 +149,7 @@ const UI = (() => {
       ov.setAttribute('aria-labelledby', 'ask-title');
       const prevFocus = document.activeElement;
       const closeAsk = () => { ov.remove(); unlockScroll(); if (prevFocus && prevFocus.focus) try { prevFocus.focus(); } catch (_) {} };
-      ov.innerHTML = `<form class="pk" role="document" novalidate><div class="grab"></div><b id="ask-title">${e(title)}</b>${fields.map(fl => `<label>${e(fl.label)}${fl.kind === 'select' ? `<select name="${fl.name}" aria-label="${e(fl.label)}">${fl.options.map(o => `<option value="${e(o[0])}">${e(o[1])}</option>`).join('')}</select>` : `<input name="${fl.name}" ${fl.kind === 'password' ? 'type="password"' : ''} data-kind="${fl.kind || 'text'}" ${fl.optional ? 'data-optional="1"' : ''} value="${e(fl.value || '')}" aria-label="${e(fl.label)}">`}</label>`).join('')}<div class="ask-error" role="alert" hidden></div><div class="modal-actions"><button type="submit" class="p flex-1">تأیید</button><button type="button" data-x>انصراف</button></div></form>`;
+      ov.innerHTML = `<form class="pk" role="document" novalidate><div class="grab"></div><b id="ask-title">${e(title)}</b>${fields.map(fl => `<label>${e(fl.label)}${fl.kind === 'select' ? `<select name="${e(fl.name)}" aria-label="${e(fl.label)}">${fl.options.map(o => `<option value="${e(o[0])}">${e(o[1])}</option>`).join('')}</select>` : `<input name="${e(fl.name)}" ${fl.kind === 'password' ? 'type="password"' : ''} data-kind="${fl.kind || 'text'}" ${fl.optional ? 'data-optional="1"' : ''} value="${e(fl.value || '')}" aria-label="${e(fl.label)}">${fl.kind === 'money' ? '<div class="amt-chips"><button type="button" class="amt-chip" data-action="add-amt-chip" data-amt="100000">+۱۰۰٬۰۰۰</button><button type="button" class="amt-chip" data-action="add-amt-chip" data-amt="500000">+۵۰۰٬۰۰۰</button><button type="button" class="amt-chip" data-action="add-amt-chip" data-amt="1000000">+۱٬۰۰۰٬۰۰۰</button></div>' : ''}`}</label>`).join('')}<div class="ask-error" role="alert" hidden></div><div class="modal-actions"><button type="submit" class="p flex-1">تأیید</button><button type="button" data-x>انصراف</button></div></form>`;
       ov.addEventListener('keydown', ev => { if (ev.key === 'Escape') { ev.preventDefault(); closeAsk(); res(null); } });
       lockScroll(); document.body.appendChild(ov); trapFocus(ov); enhance(ov);
       const f = ov.querySelector('form'), errBox = f.querySelector('.ask-error'), first = f.querySelector('input:not([data-date]),select');
@@ -195,7 +195,9 @@ const UI = (() => {
 
   if (typeof document !== 'undefined') {
     const conv = n => { if (n.nodeType === 3) { if (!skipNode(n) && /\d/.test(n.nodeValue)) n.nodeValue = faStr(n.nodeValue); } else if (n.nodeType === 1) fa(n); };
-    new MutationObserver(ms => ms.forEach(m => m.type === 'characterData' ? conv(m.target) : m.addedNodes.forEach(conv))).observe(document.body, { childList: true, subtree: true, characterData: true });
+    const _faObs = new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(conv)));
+    ['view', 'toast', 'bell', 'tabs'].forEach(id => { const el = document.getElementById(id); if (el) _faObs.observe(el, { childList: true, subtree: true }); });
+    _faObs.observe(document.body, { childList: true });
     conv(document.body);
     document.addEventListener('input', ev => { const t = ev.target; if (t.dataset && t.dataset.fa) { const p = t.selectionStart; t.value = faStr(t.value); try { t.setSelectionRange(p, p); } catch (_) {} } });
     document.addEventListener('input', ev => { if (ev.target.matches && ev.target.matches('input[data-money]')) fmtInput(ev.target); });

@@ -27,5 +27,24 @@
       "type": "image/png",
       "purpose": "maskable"
     }
+  ],
+  "id": "./",
+  "scope": "./",
+  "shortcuts": [
+    {
+      "name": "تراکنش‌ها",
+      "short_name": "تراکنش‌ها",
+      "url": "./index.html#transactions"
+    },
+    {
+      "name": "اقساط",
+      "short_name": "اقساط",
+      "url": "./index.html#installments"
+    },
+    {
+      "name": "گزارش‌ها",
+      "short_name": "گزارش‌ها",
+      "url": "./index.html#reports"
+    }
   ]
 }

@@ -1,7 +1,7 @@
 /* نمودارهای سبک بدون وابستگی خارجی (CSS conic-gradient و SVG بدون inline style غیرضروری) */
 const Charts = (() => {
   const COL_CLS = ['chart-c0', 'chart-c1', 'chart-c2', 'chart-c3', 'chart-c4', 'chart-c5', 'chart-c6', 'chart-c7'];
-  const COL_HEX = ['#3A5BA9', '#146C43', '#B8860B', '#BA1A1A', '#7B5EA7', '#00798A', '#A8521F', '#5F6B7A'];
+  const COL_HEX = ['var(--chart-c0)', 'var(--chart-c1)', 'var(--chart-c2)', 'var(--chart-c3)', 'var(--chart-c4)', 'var(--chart-c5)', 'var(--chart-c6)', 'var(--chart-c7)'];
   const e = Calc.esc;
 
   /* SVG دونات به‌جای conic-gradient در inline style تا CSP بدون unsafe-inline کاملاً سازگار بماند (P2-12) */
@@ -30,11 +30,33 @@ const Charts = (() => {
 
   /* P0-7: فقط تراکنش‌های فعال (ابطال‌نشده) */
   function capitalSeries(n) {
-    const keys = [...new Set(Calc.activeTx(DB.get().transactions).map(t => Calc.monthKey(t.date)))].sort().slice(-n);
-    return keys.map(k => {
-      const [y, m] = k.split('/').map(Number), g = Calc.toGregorian(y, m, Calc.monthDaysJ(y, m));
-      return { label: k, value: Notif.cashAt(g[0] + '-' + String(g[1]).padStart(2, '0') + '-' + String(g[2]).padStart(2, '0')) };
-    });
+    const st = DB.get();
+    const active = Calc.activeTx(st.transactions);
+    const accIds = new Set(st.accounts.map(a => a.id));
+    const netByMonth = Object.create(null);
+    for (let i = 0; i < active.length; i++) {
+      const t = active[i];
+      if (!t.date) continue;
+      const k = Calc.monthKey(t.date);
+      let d = 0;
+      if (accIds.has(t.accountId)) {
+        if (Calc.IN_TYPES.includes(t.type)) d += t.amount;
+        else if (Calc.OUT_TYPES.includes(t.type) || t.type === 'transfer') d -= t.amount;
+      }
+      if (t.type === 'transfer' && accIds.has(t.toAccountId)) d += t.amount;
+      netByMonth[k] = (netByMonth[k] || 0) + d;
+    }
+    const allKeys = Object.keys(netByMonth).sort();
+    const sliceKeys = allKeys.slice(-n);
+    let running = st.accounts.reduce((a, x) => a + (x.opening || 0), 0);
+    const out = [];
+    const wanted = new Set(sliceKeys);
+    for (let i = 0; i < allKeys.length; i++) {
+      const k = allKeys[i];
+      running += netByMonth[k];
+      if (wanted.has(k)) out.push({ label: k, value: running });
+    }
+    return out;
   }
 
   function installmentStatus() {

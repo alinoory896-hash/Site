@@ -22,34 +22,50 @@ let pinUnlocked = false;
 let swWaiting = null;
 
 /* P2-9: مدیریت تم در کلید جداگانه (بدون commit مالی و بدون افزایش rev) */
+const darkQuery = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+function themePref() {
+  try { return localStorage.getItem(THEME_KEY); } catch (_) { return null; }
+}
 function getTheme() {
+  if (themePref() === 'system') return darkQuery && darkQuery.matches ? 'dark' : 'light';
   try {
     const saved = localStorage.getItem(THEME_KEY);
-    if (saved === 'dark' || saved === 'light') return saved;
-  } catch (_) {}
+    if (saved === 'dark' || saved === 'light' || saved === 'hc') return saved;
+  } catch (err) { console.warn('theme read error:', err); }
   const legacy = DB.get().settings.theme;
   return legacy === 'dark' ? 'dark' : 'light';
 }
 function applyTheme(t) {
-  const theme = t === 'dark' ? 'dark' : 'light';
+  const theme = t === 'hc' ? 'hc' : t === 'dark' ? 'dark' : 'light';
   document.documentElement.dataset.theme = theme;
   const tb = document.getElementById('themeBtn');
-  if (tb) tb.innerHTML = UI.icon(theme === 'dark' ? 'sun' : 'moon', 20);
+  if (tb) tb.innerHTML = UI.icon(theme === 'dark' || theme === 'hc' ? 'sun' : 'moon', 20);
   const meta = document.getElementById('themeColorMeta');
-  if (meta) meta.setAttribute('content', theme === 'dark' ? '#121318' : '#FAF8FF');
+  if (meta) meta.setAttribute('content', theme === 'hc' ? '#000000' : theme === 'dark' ? '#121318' : '#FAF8FF');
 }
 function toggleTheme() {
-  const next = getTheme() === 'dark' ? 'light' : 'dark';
-  try { localStorage.setItem(THEME_KEY, next); } catch (_) {}
-  try { const info = DB.recoveryInfo ? DB.recoveryInfo() : {}; if (!info.writeLocked && !info.storageUnavailable) DB.commitWithLock(st => { st.settings.theme = next; }); } catch (_) {}
+  const pref = themePref() || getTheme();
+  const choice = pref === 'light' ? 'dark' : pref === 'dark' ? 'system' : 'light';
+  try { localStorage.setItem(THEME_KEY, choice); } catch (_) {}
+  const next = getTheme();
+  try {
+    const info = DB.recoveryInfo ? DB.recoveryInfo() : {};
+    if (!info.writeLocked && !info.storageUnavailable) {
+      Promise.resolve(DB.commitWithLock(st => { st.settings.theme = next; })).catch(() => {});
+    }
+  } catch (_) {}
   applyTheme(next);
+  if (UI.toast) UI.toast('قالب: ' + { light: 'روشن', dark: 'تیره', system: 'هماهنگ با سیستم' }[choice]);
 }
+if (darkQuery && darkQuery.addEventListener) darkQuery.addEventListener('change', () => { if (themePref() === 'system') applyTheme(getTheme()); });
 
 /* P2-11: ثبت محلی خطاها بدون بلعیدن آن‌ها */
 function recordError(kind, msg) {
   try {
+    const vaultOn = typeof Vault !== 'undefined' && Vault.active && Vault.active();
+    const safeMsg = vaultOn ? '[مخفی — رمزنگاری داده‌ها فعال است]' : String(msg || '').slice(0, 300);
     const list = JSON.parse(localStorage.getItem(ERR_LOG_KEY) || '[]');
-    list.push({ at: new Date().toISOString(), kind, msg: String(msg || '').slice(0, 300) });
+    list.push({ at: new Date().toISOString(), kind, msg: safeMsg });
     localStorage.setItem(ERR_LOG_KEY, JSON.stringify(list.slice(-30)));
   } catch (_) {}
 }
@@ -65,7 +81,7 @@ async function hashPin(pin, saltHex) {
     ? new Uint8Array(saltHex.match(/.{1,2}/g).map(b => parseInt(b, 16)))
     : crypto.getRandomValues(new Uint8Array(16));
   const keyMat = await crypto.subtle.importKey('raw', enc.encode(pin), 'PBKDF2', false, ['deriveBits']);
-  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt, iterations: 100000, hash: 'SHA-256' }, keyMat, 256);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt, iterations: 310000, hash: 'SHA-256' }, keyMat, 256);
   const hashHex = [...new Uint8Array(bits)].map(b => b.toString(16).padStart(2, '0')).join('');
   const outSalt = [...salt].map(b => b.toString(16).padStart(2, '0')).join('');
   return { salt: outSalt, hash: hashHex };
@@ -145,6 +161,7 @@ function showLockScreen() {
       toast('خطا در بررسی پین');
     }
   };
+  if (Date.now() < pinLockUntil) startCountdown();
   const inp = ov.querySelector('input');
   if (inp) inp.focus();
 }
@@ -163,14 +180,20 @@ async function askOldPin() {
   return true;
 }
 /* قفل خودکار پس از ۵ دقیقه بیکاری یا ماندن در پس‌زمینه */
-let lastActive = Date.now();
-const checkIdle = () => { if (Date.now() - lastActive > 300000 && ((pinUnlocked && getPinRecord()) || Vault.active())) location.reload(); };
-['pointerdown', 'keydown', 'input', 'scroll'].forEach(ev => document.addEventListener(ev, () => { checkIdle(); lastActive = Date.now(); }, true));
+let lastActive = Date.now(), idleWarned = false;
+const checkIdle = () => {
+  const lockedMode = (pinUnlocked && getPinRecord()) || Vault.active();
+  if (!lockedMode) return;
+  const elapsed = Date.now() - lastActive;
+  if (elapsed > 300000) location.reload();
+  else if (elapsed > 270000 && !idleWarned) { idleWarned = true; toast('برنامه پس از ۳۰ ثانیه بیکاری به‌صورت خودکار قفل می‌شود.'); }
+};
+['pointerdown', 'keydown', 'input', 'scroll'].forEach(ev => document.addEventListener(ev, () => { checkIdle(); lastActive = Date.now(); idleWarned = false; }, true));
 document.addEventListener('visibilitychange', checkIdle);
 setInterval(checkIdle, 15000);
 
 const fd = f => Object.fromEntries(new FormData(f));
-const accOpts = (includeArchived = false) => Accounts.all(includeArchived).map(a => `<option value="${a.id}">${esc(a.name)}${a.archived ? ' (بایگانی)' : ''}</option>`).join('');
+const accOpts = (includeArchived = false) => Accounts.all(includeArchived).map(a => `<option value="${esc(a.id)}">${esc(a.name)}${a.archived ? ' (بایگانی)' : ''}</option>`).join('');
 const accList = () => Accounts.active().map(a => [a.id, a.name]);
 const jNow = () => Calc.isoToJ(Calc.todayIso());
 
@@ -197,7 +220,7 @@ function go(p, focusHeading = true) {
 }
 window.addEventListener('popstate', () => {
   const h = (location.hash || '#dashboard').slice(1);
-  if (PAGES[h] || h === 'search') { page = h; render({ focusHeading: true }); }
+  if ((PAGES[h] || h === 'search') && h !== page) { page = h; render({ focusHeading: true }); }
 });
 window.addEventListener('hashchange', () => {
   const h = (location.hash || '#dashboard').slice(1);

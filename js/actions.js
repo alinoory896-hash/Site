@@ -11,7 +11,9 @@ async function restoreFile(inp) {
     }
     let password = '';
     const peek = await file.text();
-    if (/"_encrypted"\s*:\s*true/.test(peek)) {
+    let isEnc = false;
+    try { const parsedPeek = JSON.parse(peek); isEnc = !!(parsedPeek && parsedPeek._encrypted === true); } catch (_) {}
+    if (isEnc) {
       const r = await UI.ask('رمز پشتیبان رمزگذاری‌شده', [{ name: 'pw', label: 'رمز عبور', kind: 'password' }]);
       if (!r || !r.pw) { inp.value = ''; return; }
       password = r.pw;
@@ -39,6 +41,32 @@ async function wipe() {
 /* ===== نگاشت صریح رویدادها (جایگزین کامل handlerهای قدیمی و window.*) (P2-7) ===== */
 const ACTIONS = {
   'go': (el, e) => { e.preventDefault(); go(el.dataset.id); },
+  'quick-menu': () => quickMenu(),
+  'clear-err-log': () => { try { localStorage.removeItem(ERR_LOG_KEY); } catch (err) { console.warn('err-log clear failed:', err); } toast('گزارش خطا پاک شد'); render(); },
+  'add-amt-chip': el => {
+    const wrap = el.closest && el.closest('label');
+    const inp = (wrap && wrap.querySelector('input')) || document.getElementById('txAmountInp');
+    if (!inp) return;
+    const add = Number(el.dataset.amt) || 0;
+    const cur = Calc.parseMoney(inp.value) || 0;
+    const next = Math.max(0, cur + add);
+    inp.value = next ? String(next) : '';
+    inp.dispatchEvent(new Event('input', { bubbles: true }));
+    inp.focus();
+  },
+  'toggle-hc': () => {
+    const next = getTheme() === 'hc' ? 'light' : 'hc';
+    try { localStorage.setItem(THEME_KEY, next); } catch (err) { console.warn('theme save failed:', err); }
+    try {
+      const info = DB.recoveryInfo ? DB.recoveryInfo() : {};
+      if (!info.writeLocked && !info.storageUnavailable) {
+        Promise.resolve(DB.commitWithLock(st => { st.settings.theme = next; })).catch(err => console.warn('theme persist failed:', err));
+      }
+    } catch (err) { console.warn('theme sync failed:', err); }
+    applyTheme(next);
+    toast(next === 'hc' ? 'حالت کنتراست بالا فعال شد' : 'حالت کنتراست بالا غیرفعال شد');
+    render();
+  },
   'menu': (el, e) => { e.preventDefault(); openMenu(); },
   'void-tx': el => UI.confirm('ابطال تراکنش', 'این تراکنش ابطال و اثر آن از موجودی حساب برگردانده می‌شود. ادامه می‌دهید؟', 'ابطال', true).then(ok => ok && safe(async () => {
     await Tx.voidTx(el.dataset.id, 'حذف توسط کاربر');
@@ -225,8 +253,12 @@ const ACTIONS = {
   'rm-cat': el => UI.confirm('حذف دسته', 'این دسته حذف شود؟', 'حذف', true).then(ok => ok && safe(async () => { await Cats.remove(el.dataset.kind, el.dataset.name); toast('حذف شد'); render(); })),
   'export-json': () => safe(() => Backup.exportJSON().then(() => { toast('پشتیبان JSON دانلود شد'); render(); })),
   'export-json-enc': () => safe(async () => {
-    const r = await UI.ask('پشتیبان رمزگذاری‌شده', [{ name: 'pw', label: 'رمز عبور (حداقل ۸ کاراکتر)', kind: 'password' }]);
+    const r = await UI.ask('پشتیبان رمزگذاری‌شده', [
+      { name: 'pw', label: 'رمز عبور (حداقل ۸ کاراکتر)', kind: 'password' },
+      { name: 'pw2', label: 'تکرار رمز عبور', kind: 'password' }
+    ]);
     if (!r || !r.pw) return;
+    if (r.pw !== r.pw2) throw new Error('دو رمز عبور یکسان نیستند');
     await Backup.exportEncryptedJSON(r.pw);
     toast('پشتیبان رمزگذاری‌شده دانلود شد'); render();
   }),
@@ -258,8 +290,12 @@ const ACTIONS = {
   'fresh-recovery': () => UI.confirm('شروع تازه', 'نسخه خام داده خراب جداگانه حفظ می‌شود؛ داده فعال با ساختار خالی جایگزین خواهد شد. ادامه می‌دهید؟', 'شروع تازه', true).then(ok => ok && safe(async () => { await DB.startFreshWithLock(); toast('فضای داده جدید آماده شد'); render(); })),
   'set-pin': () => safe(async () => {
     if (!(await askOldPin())) return;
-    const r = await UI.ask('تنظیم قفل پین', [{ name: 'pin', label: 'پین جدید (حداقل ۶ کاراکتر)', kind: 'password' }]);
+    const r = await UI.ask('تنظیم قفل پین', [
+      { name: 'pin', label: 'پین جدید (حداقل ۶ کاراکتر)', kind: 'password' },
+      { name: 'pin2', label: 'تکرار پین جدید', kind: 'password' }
+    ]);
     if (!r || !r.pin || r.pin.length < 6) throw new Error('پین باید حداقل ۶ کاراکتر باشد');
+    if (r.pin !== r.pin2) throw new Error('دو پین واردشده یکسان نیستند');
     const hashed = await hashPin(r.pin);
     localStorage.setItem(PIN_KEY, JSON.stringify(hashed));
     pinUnlocked = true;

@@ -51,6 +51,7 @@ function render(opts = {}) {
   $('#view').innerHTML = swBanner + lockCapabilityBanner + recoveryBanner + quarantineNotice + `<h1 class="pt" tabindex="-1">${esc(PAGES[page] || 'نتایج جستجو')}</h1>` + pageHtml;
   UI.enhance($('#view'));
   if (preserve) restoreForms(preserve);
+  if (typeof polish === 'function') polish();
   if (opts.focusHeading) {
     const h = $('#view h1.pt');
     if (h) try { h.focus({ preventScroll: true }); } catch (_) {}
@@ -145,9 +146,14 @@ window.addEventListener('unhandledrejection', e => {
   try { toast('عملیات کامل نشد: ' + (e.reason && e.reason.message ? e.reason.message : 'خطای نامشخص')); } catch (_) {}
 });
 
-render();
 applyTheme(getTheme());
-if (getPinRecord() && !pinUnlocked) showLockScreen();
+if (Vault.locked(DB.KEY)) {
+  const v = $('#view');
+  if (v) v.innerHTML = '<div class="card"><div class="empty">داده‌ها رمزنگاری شده‌اند. برای مشاهده اطلاعات، رمز داده را وارد کنید.</div></div>';
+} else {
+  render();
+  if (getPinRecord() && !pinUnlocked) showLockScreen();
+}
 
 try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch (_) {}
 (function () {
@@ -190,19 +196,61 @@ document.addEventListener('keydown', e => {
 /* ===== رمزنگاری داده‌ها ===== */
 const VAULT_KEYS = [DB.KEY, DB.AUTOSNAP_KEY];
 function showVaultLock() {
+  if (document.getElementById('vaultLock')) return;
+  const VLOCK_KEY = 'capital-manager-vault-lock';
   const box = document.createElement('div');
-  box.className = 'lock-screen'; box.id = 'vaultLock'; box.style.zIndex = '1000';
-  box.innerHTML = '<form><h2>داده‌ها رمزنگاری شده‌اند</h2><label>رمز داده<input type="password" autocomplete="current-password" required></label><button type="submit" class="p">باز کردن</button><p role="alert"></p></form>';
+  box.className = 'lock-screen vault-lock';
+  box.id = 'vaultLock';
+  box.setAttribute('role', 'dialog');
+  box.setAttribute('aria-modal', 'true');
+  box.setAttribute('aria-labelledby', 'vault-title');
+  box.innerHTML = '<form class="pk"><h2 id="vault-title">داده‌ها رمزنگاری شده‌اند</h2><label>رمز داده<input type="password" autocomplete="current-password" required></label><p class="pin-error" role="alert" aria-live="assertive"></p><div class="modal-actions"><button type="submit" class="p flex-1">باز کردن</button></div><p class="info-note">در صورت فراموشی رمز، داده رمزنگاری‌شده قابل بازیابی نیست و باید از نسخه پشتیبان قبلی استفاده کنید.</p></form>';
   const others = [...document.body.children];
-  others.forEach(el => { el.inert = true; });
+  others.forEach(el => { try { el.inert = true; } catch (_) {} });
   document.body.appendChild(box);
+  UI.trapFocus(box);
+  const errEl = box.querySelector('p[role="alert"]');
+  let fails = Number(localStorage.getItem(VLOCK_KEY + '-n')) || 0;
+  let lockUntil = Number(localStorage.getItem(VLOCK_KEY)) || 0;
+  let timer = null;
+  const startTimer = () => {
+    clearInterval(timer);
+    timer = setInterval(() => {
+      const left = Math.ceil((lockUntil - Date.now()) / 1000);
+      if (left <= 0) { clearInterval(timer); errEl.textContent = ''; }
+      else errEl.textContent = `تلاش‌های زیاد؛ لطفاً ${left} ثانیه دیگر تلاش کنید`;
+    }, 500);
+  };
+  if (Date.now() < lockUntil) startTimer();
   box.querySelector('input').focus();
   box.querySelector('form').addEventListener('submit', async ev => {
     ev.preventDefault();
+    if (Date.now() < lockUntil) {
+      errEl.textContent = `تلاش‌های زیاد؛ لطفاً ${Math.ceil((lockUntil - Date.now()) / 1000)} ثانیه صبر کنید`;
+      return;
+    }
     try {
       await Vault.unlock(box.querySelector('input').value, VAULT_KEYS);
-      DB.checkRemote(); box.remove(); others.forEach(el => { el.inert = false; }); render();
-    } catch (_) { box.querySelector('p').textContent = 'رمز نادرست است'; }
+      clearInterval(timer);
+      localStorage.removeItem(VLOCK_KEY + '-n');
+      localStorage.removeItem(VLOCK_KEY);
+      DB.checkRemote(); box.remove();
+      others.forEach(el => { try { el.inert = false; } catch (_) {} });
+      render();
+      if (getPinRecord() && !pinUnlocked) showLockScreen();
+    } catch (_) {
+      fails++;
+      localStorage.setItem(VLOCK_KEY + '-n', String(fails % 5));
+      if (fails >= 5) {
+        lockUntil = Date.now() + 30000;
+        localStorage.setItem(VLOCK_KEY, String(lockUntil));
+        fails = 0;
+        errEl.textContent = '۵ تلاش ناموفق؛ ورود به مدت ۳۰ ثانیه قفل شد';
+        startTimer();
+      } else {
+        errEl.textContent = `رمز نادرست است (${5 - fails} تلاش باقی‌مانده)`;
+      }
+    }
   });
 }
 if (Vault.locked(DB.KEY)) showVaultLock();

@@ -63,6 +63,4 @@ function polish() {
     period.addEventListener('change', sync); sync();
   }
 }
-const renderPlain = render;
-render = opts => { renderPlain(opts); polish(); };
-render({ preserveForms: true });
+if (!Vault.locked(DB.KEY) && !(getPinRecord() && !pinUnlocked)) polish();

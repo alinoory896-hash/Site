@@ -12,7 +12,7 @@ const Cats = (() => {
     checkKind(k);
     name = Calc.trimLimit(name, 80);
     if (!name) throw new Error('نام دسته الزامی است');
-    if (get(k).includes(name)) throw new Error('این دسته قبلاً وجود دارد');
+    if (get(k).some(x => Calc.normText(x) === Calc.normText(name))) throw new Error('این دسته قبلاً وجود دارد');
     return set(k, [...get(k), name], 'cat_add', k + ': ' + name);
   }
   const remove = (k, name) => {

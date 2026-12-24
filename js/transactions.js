@@ -36,11 +36,7 @@ const Tx = (() => {
     return out;
   };
 
-  const pushAudit = (s, action, detail) => {
-    s.audit = s.audit || [];
-    s.audit.push({ id: DB.uid(), at: new Date().toISOString(), action, detail: String(detail || '').slice(0, 240) });
-    if (s.audit.length > 500) s.audit = s.audit.slice(-500);
-  };
+  const pushAudit = (s, action, detail) => DB.pushAudit(s, action, detail);
 
   const add = t => DB.commitWithLock(s => {
     const clean = pick(t);
