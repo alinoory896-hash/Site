@@ -52,13 +52,15 @@ const closes = (css.match(/\}/g) || []).length;
 check('CSS braces balanced', opens === closes, `${opens}/${closes}`);
 check('Single :root token block', (css.match(/:root\{/g) || []).length === 1);
 check('Single [data-theme=dark] token block', (css.match(/\[data-theme=dark\]\{/g) || []).length === 1);
+check('No .rt tr:first-child hiding first tbody row on mobile', !css.includes('.rt tr:first-child'));
+check('scroll-form opens enclosing details.box', read('js/actions.js').includes('box.open = true'));
 check('Single [data-theme=hc] token block', (css.match(/\[data-theme=hc\]\{/g) || []).length === 1);
 
 // 5. Version sync between package.json and sw.js
 const pkg = JSON.parse(read('package.json'));
 const sw = read('sw.js');
-const major = 'v' + String(pkg.version).split('.')[0];
-check('sw.js cache version matches package.json', sw.includes(`'${major}'`), `expected ${major}`);
+const releaseCache = 'v' + String(pkg.version).split('.').slice(0, 2).join('.');
+check('sw.js cache version matches package.json', sw.includes(`'${releaseCache}'`), `expected ${releaseCache}`);
 
 if (failures.length > 0) {
   console.error(`\nLint failed: ${failures.length} error(s)`);

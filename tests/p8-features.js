@@ -146,9 +146,9 @@ test('P8-6: فیلتر حساب، مرتب‌سازی، انتخابگر شمس�
   assert.match(appSrc, /<title>هزینه \$\{esc\(x\.k\)\}: \$\{Calc\.fmt\(x\.e\)\}<\/title>/);
 });
 
-test('P8-7: نسخه sw.js برابر v51 است و CSS جدید اضافه شده', () => {
-  assert.match(swSrc, /Service Worker نسخه‌دار v51/);
-  assert.match(swSrc, /CACHE_PREFIX \+ 'v51'/);
+test('P8-7: نسخه sw.js برابر v65 است و CSS جدید اضافه شده', () => {
+  assert.match(swSrc, /Service Worker نسخه‌دار v65/);
+  assert.match(swSrc, /CACHE_PREFIX \+ 'v65.1'/);
   assert.match(cssSrc, /\.budget-progress/);
   assert.match(cssSrc, /\.goal-item/);
   assert.match(cssSrc, /\.rec-item/);

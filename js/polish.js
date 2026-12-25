@@ -50,7 +50,7 @@ function polish() {
   if (page === 'dashboard') boxUp([...view.children].filter(c => !c.matches('.hero, details') && c.querySelector('svg, .legend-swatch')), 'charts', 'نمودارها');
   if (page === 'settings') view.querySelectorAll(':scope > .card').forEach((card, i) => {
     const h = card.querySelector('h2, h3, b');
-    if (h) boxUp([card], 'set' + i, h.textContent.trim());
+    if (h) { const title = h.textContent.trim(); boxUp([card], 'set:' + title, title); }
   });
   if (page === 'debts') view.querySelectorAll('.card.tw').forEach(c => {
     if (c.querySelectorAll('tr').length === 1) c.insertAdjacentHTML('beforeend', '<p class="info-note">هنوز موردی ثبت نشده است. از «+ طلب یا بدهی جدید» اضافه کنید.</p>');

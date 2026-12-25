@@ -54,6 +54,7 @@ const Accounts = (() => {
     if (!clean) throw new Error('نام حساب الزامی است');
     if (!Object.prototype.hasOwnProperty.call(TYPES, type)) throw new Error('نوع حساب نامعتبر است');
     if (!Number.isSafeInteger(opening)) throw new Error('موجودی اولیه نامعتبر است');
+    if (type !== 'credit' && opening < 0) throw new Error('موجودی اولیه منفی فقط برای حساب اعتباری مجاز است');
     return DB.commitWithLock(s => {
       if (s.accounts.some(a => !a.archived && Calc.normText(a.name) === Calc.normText(clean))) {
         throw new Error('حساب دیگری با این نام وجود دارد');

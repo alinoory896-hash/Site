@@ -9,9 +9,9 @@
 */
 const Inst = (() => {
   const PERIOD = { monthly: 'ماهانه', weekly: 'هفتگی', daily: 'روزانه', custom: 'سفارشی' };
-  const due = i => i.amount + (i.penalty || 0) - (i.discount || 0);
-  const paid = (i, asOf = Calc.todayIso()) => (i.payments || []).filter(p => p && !p.voidedAt && (!p.date || p.date <= asOf)).reduce((a, p) => a + p.amount, 0);
-  const rem = i => (i.cancelled ? 0 : Math.max(0, due(i) - paid(i)));
+  const due = i => Calc.safeSubtract(Calc.safeAdd(i.amount, i.penalty || 0, 'مبلغ قسط با جریمه'), i.discount || 0, 'مبلغ نهایی قسط');
+  const paid = (i, asOf = Calc.todayIso()) => Calc.safeSum((i.payments || []).filter(p => p && !p.voidedAt && (!p.date || p.date <= asOf)), p => p.amount, 'جمع پرداخت‌های قسط');
+  const rem = i => (i.cancelled ? 0 : Math.max(0, Calc.safeSubtract(due(i), paid(i), 'مانده قسط')));
   const status = i => i.cancelled ? 'لغو شده' : rem(i) === 0 ? 'پرداخت شده' : i.due < Calc.todayIso() ? 'سررسید گذشته' : paid(i) > 0 ? 'پرداخت جزئی' : 'پرداخت نشده';
   const all = () => DB.get().contracts;
   const find = (s, id) => { const c = s.contracts.find(x => x.id === id); if (!c) throw new Error('قرارداد یافت نشد'); return c; };
@@ -222,7 +222,7 @@ const Inst = (() => {
       }
       if (shared.some(x => x.pay.settle)) unsettle(c);
       syncStatus(c);
-      const voidSum = shared.reduce((a, x) => a + (x.pay.amount || 0), 0);
+      const voidSum = Calc.safeSum(shared, x => x.pay.amount || 0, 'جمع پرداخت‌های ابطال‌شده');
       if (DB.pushAudit) DB.pushAudit(s, 'inst_void_pay', c.title + ' قسط ' + instN + (shared.length > 1 ? ' (گروهی ' + shared.length + ' قسط)' : '') + ': ' + voidSum);
     });
   }
@@ -272,9 +272,9 @@ const Inst = (() => {
   function settle(cid, discount, accId, date) {
     return DB.commitWithLock(s => {
       const c = find(s, cid);
-      const instRem = c.installments.reduce((a, i) => a + rem(i), 0);
+      const instRem = Calc.safeSum(c.installments, i => rem(i), 'جمع مانده اقساط');
       const unpaidPrepay = (c.prepay > 0 && c.prepayRegistered === false) ? c.prepay : 0;
-      const R = instRem + unpaidPrepay;
+      const R = Calc.safeAdd(instRem, unpaidPrepay, 'مانده کل قرارداد');
       if (R === 0) throw new Error('بدهی باقی‌مانده‌ای نیست');
       if (!Number.isSafeInteger(discount) || discount < 0 || discount > R) throw new Error('تخفیف نامعتبر است');
       const netPay = R - discount;
@@ -354,13 +354,13 @@ const Inst = (() => {
 
   const rows = () => all().filter(c => contractStatus(c) !== 'cancelled').flatMap(c => c.installments.filter(i => rem(i) > 0).map(i => ({ c, i })));
   const sumC = c => {
-    const instPaid = c.installments.reduce((a, i) => a + paid(i), 0);
-    const instRem = c.installments.reduce((a, i) => a + rem(i), 0);
+    const instPaid = Calc.safeSum(c.installments, i => paid(i), 'جمع پرداخت اقساط قرارداد');
+    const instRem = Calc.safeSum(c.installments, i => rem(i), 'جمع مانده اقساط قرارداد');
     // P0-3: اگر پیش‌پرداخت ابطال شده (prepayRegistered === false)، مبلغ آن در مانده مطالبه/بدهی دیده می‌شود
     const unpaidPrepay = (c.prepay > 0 && c.prepayRegistered === false) ? c.prepay : 0;
     return {
       paid: instPaid,
-      remaining: instRem + unpaidPrepay,
+      remaining: Calc.safeAdd(instRem, unpaidPrepay, 'مانده کل قرارداد'),
       paidCount: c.installments.filter(i => !i.cancelled && rem(i) === 0).length,
       remCount: c.installments.filter(i => rem(i) > 0).length
     };
@@ -369,7 +369,7 @@ const Inst = (() => {
   /* سود تحقق‌یافته: سهم سود به نسبت وصول (پیش‌پرداخت فعال + اقساط پرداخت‌شده)؛ با fallback بدون BigInt (P1-4) */
   const realized = c => {
     if (!c.profit || !c.total) return 0;
-    const pre = (c.prepayRegistered !== false ? (c.prepayReceived ?? c.prepay) : 0) + sumC(c).paid;
+    const pre = Calc.safeAdd((c.prepayRegistered !== false ? (c.prepayReceived ?? c.prepay) : 0), sumC(c).paid, 'مجموع وصول قرارداد');
     if (typeof BigInt === 'function') {
       return Number(BigInt(c.profit) * BigInt(pre) / BigInt(c.total));
     }
@@ -385,12 +385,12 @@ const Inst = (() => {
     let paidRecv = 0, paidPay = 0, remRecv = 0, remPay = 0;
     for (const c of all()) {
       const x = sumC(c);
-      if (c.direction === 'receive') { paidRecv += x.paid; remRecv += x.remaining; }
-      else { paidPay += x.paid; remPay += x.remaining; }
+      if (c.direction === 'receive') { paidRecv = Calc.safeAdd(paidRecv, x.paid, 'اقساط وصول‌شده'); remRecv = Calc.safeAdd(remRecv, x.remaining, 'مطالبات اقساطی'); }
+      else { paidPay = Calc.safeAdd(paidPay, x.paid, 'اقساط پرداخت‌شده'); remPay = Calc.safeAdd(remPay, x.remaining, 'بدهی اقساطی'); }
     }
     return {
-      paid: paidRecv + paidPay,
-      remaining: remRecv + remPay,
+      paid: Calc.safeAdd(paidRecv, paidPay, 'جمع اقساط پرداخت‌شده'),
+      remaining: Calc.safeAdd(remRecv, remPay, 'جمع مانده اقساط'),
       paidRecv, paidPay, remRecv, remPay,
       overdue: r.filter(x => x.i.due < t),
       soon: r.filter(x => x.i.due >= t && x.i.due <= lim)

@@ -9,7 +9,7 @@ const Search = (() => {
     const accNames = new Map((S.accounts || []).map(a => [a.id, a.name || '—']));
     const accName = id => accNames.get(id) || '—';
     const txItem = t => ({ text: t.title + ' - ' + Tx.LABEL[t.type], sub: Calc.isoToJ(t.date) + ' | ' + Calc.fmt(t.amount) + ' | ' + accName(t.accountId), page: 'transactions' });
-    const tx = Tx.sorted(false).filter(t => hit(t.amount, t.title, t.category, t.ref, Calc.isoToJ(t.date), accName(t.accountId), Tx.LABEL[t.type]));
+    const tx = Tx.sorted(false).filter(t => hit(t.amount, t.title, t.category, t.ref, Array.isArray(t.tags) ? t.tags.join(' ') : '', Calc.isoToJ(t.date), accName(t.accountId), Tx.LABEL[t.type]));
     push('درآمدها', tx.filter(t => t.type === 'income').map(txItem));
     push('هزینه‌ها', tx.filter(t => t.type === 'expense').map(txItem));
     push('تراکنش‌ها', tx.filter(t => !['income', 'expense'].includes(t.type)).map(txItem));

@@ -1,13 +1,18 @@
 {
   "name": "capital-manager",
-  "version": "51.0.0",
+  "version": "65.1.0",
   "private": true,
   "description": "مدیریت سرمایه — نرم‌افزار آفلاین مدیریت مالی شخصی و کسب‌وکار با تقویم شمسی",
   "scripts": {
-    "check": "node -e \"const fs=require('fs'),cp=require('child_process');['sw.js',...fs.readdirSync('js').filter(f=>f.endsWith('.js')).map(f=>'js/'+f)].forEach(f=>cp.execFileSync(process.execPath,['--check',f],{stdio:'inherit'}));console.log('SYNTAX_OK');\"",
+    "check": "node -e \"const fs=require('fs'),cp=require('child_process');['sw.js','playwright.config.js','tests/serve.js','tests/e2e/app.spec.js',...fs.readdirSync('js').filter(f=>f.endsWith('.js')).map(f=>'js/'+f)].forEach(f=>cp.execFileSync(process.execPath,['--check',f],{stdio:'inherit'}));console.log('SYNTAX_OK');\"",
     "test": "node tests/run-all.js",
     "test:bench": "node tests/bench-20k.js",
-    "test:e2e": "npx playwright test tests/e2e/app.spec.js",
-    "lint": "node tests/lint-check.js"
+    "test:e2e": "playwright test",
+    "lint": "node tests/lint-check.js",
+    "test:ci": "npm run check && npm run lint && npm test && npm run test:bench"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@axe-core/playwright": "4.14.1"
   }
 }

@@ -267,8 +267,32 @@ ACTIONS['vault-toggle'] = () => safe(async () => {
     if (r.a !== r.b) throw new Error('دو رمز یکسان نیستند');
     await Vault.enable(r.a, VAULT_KEYS);
     Object.keys(localStorage).filter(k => k.startsWith(DB.KEY + '-corrupt-')).forEach(k => localStorage.removeItem(k));
-    if (typeof IDBStore !== 'undefined') for (const k of VAULT_KEYS) await IDBStore.remove(k);
+    if (typeof IDBStore !== 'undefined') {
+      for (const k of VAULT_KEYS) {
+        const ok = await IDBStore.remove(k);
+        if (ok === false) console.warn('پاک‌سازی آینه IndexedDB ناموفق بود:', k);
+      }
+    }
     toast('رمزنگاری روشن شد');
   }
   render();
+});
+
+document.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && e.key && e.key.toLowerCase() === 'k') {
+    const tag = (e.target && e.target.tagName || '').toLowerCase();
+    if (tag === 'input' || tag === 'textarea') return;
+    e.preventDefault();
+    if (typeof go === 'function') go('search');
+    setTimeout(() => {
+      const inp = document.querySelector('#search') || document.querySelector('#view input[type="search"], #view input[name="q"], #view input[type="text"]');
+      if (inp && typeof inp.focus === 'function') inp.focus();
+    }, 30);
+  }
+});
+
+window.addEventListener('pagehide', () => {
+  if (typeof DB !== 'undefined' && typeof DB.flushIDB === 'function') {
+    DB.flushIDB().catch(err => console.warn('flushIDB on pagehide:', err));
+  }
 });

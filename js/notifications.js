@@ -8,7 +8,7 @@ const Notif = (() => {
     };
   };
   /* P3-1: بازاستفاده از Accounts.balanceAt برای حذف محاسبه تکراری */
-  const cashAt = iso => DB.get().accounts.reduce((a, x) => a + Accounts.balanceAt(x, iso), 0);
+  const cashAt = iso => Calc.safeSum(DB.get().accounts, x => Accounts.balanceAt(x, iso), 'جمع نقدینگی اعلان‌ها');
   function build() {
     const { days, drop } = cfg(), t = Calc.todayIso(), tm = Calc.addDays(t, 1), lim = Calc.addDays(t, days), out = [], u = DB.get().settings.unit;
     const m = n => Calc.fmt(n) + ' ' + u;

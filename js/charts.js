@@ -7,7 +7,7 @@ const Charts = (() => {
   /* SVG دونات به‌جای conic-gradient در inline style تا CSP بدون unsafe-inline کاملاً سازگار بماند (P2-12) */
   function donut(items) {
     items = items.filter(x => x.value > 0);
-    const t = items.reduce((a, x) => a + x.value, 0);
+    const t = Calc.safeSum(items, x => x.value, 'جمع نمودار');
     if (!t) return '<small>داده‌ای نیست</small>';
     const r = 38, cx = 50, cy = 50, circ = 2 * Math.PI * r;
     let offset = 0;
@@ -31,29 +31,45 @@ const Charts = (() => {
   /* P0-7: فقط تراکنش‌های فعال (ابطال‌نشده) */
   function capitalSeries(n) {
     const st = DB.get();
+    const today = Calc.todayIso();
     const active = Calc.activeTx(st.transactions);
     const accIds = new Set(st.accounts.map(a => a.id));
     const netByMonth = Object.create(null);
     for (let i = 0; i < active.length; i++) {
       const t = active[i];
-      if (!t.date) continue;
+      if (!t.date || t.date > today) continue;
       const k = Calc.monthKey(t.date);
       let d = 0;
       if (accIds.has(t.accountId)) {
-        if (Calc.IN_TYPES.includes(t.type)) d += t.amount;
-        else if (Calc.OUT_TYPES.includes(t.type) || t.type === 'transfer') d -= t.amount;
+        if (Calc.IN_TYPES.includes(t.type)) d = Calc.safeAdd(d, t.amount, 'گردش نمودار سرمایه');
+        else if (Calc.OUT_TYPES.includes(t.type) || t.type === 'transfer') d = Calc.safeSubtract(d, t.amount, 'گردش نمودار سرمایه');
       }
-      if (t.type === 'transfer' && accIds.has(t.toAccountId)) d += t.amount;
-      netByMonth[k] = (netByMonth[k] || 0) + d;
+      if (t.type === 'transfer' && accIds.has(t.toAccountId)) d = Calc.safeAdd(d, t.amount, 'ورودی انتقال نمودار سرمایه');
+      netByMonth[k] = Calc.safeAdd(netByMonth[k] || 0, d, 'تجمیع ماهانه نمودار سرمایه');
     }
-    const allKeys = Object.keys(netByMonth).sort();
+    const todayMonth = Calc.monthKey(today);
+    const openingByMonth = Object.create(null);
+    let running = 0;
+    for (let i = 0; i < st.accounts.length; i++) {
+      const x = st.accounts[i];
+      const op = x.opening || 0;
+      if (!op) continue;
+      if (x.openedAt && Calc.isValidIso(x.openedAt)) {
+        if (x.openedAt > today) continue;
+        const ok = Calc.monthKey(x.openedAt);
+        openingByMonth[ok] = Calc.safeAdd(openingByMonth[ok] || 0, op, 'موجودی افتتاحیه نمودار سرمایه');
+        if (!(ok in netByMonth)) netByMonth[ok] = 0;
+      } else {
+        running = Calc.safeAdd(running, op, 'مانده افتتاحیه نمودار سرمایه');
+      }
+    }
+    const allKeys = Object.keys(netByMonth).filter(k => k <= todayMonth).sort();
     const sliceKeys = allKeys.slice(-n);
-    let running = st.accounts.reduce((a, x) => a + (x.opening || 0), 0);
     const out = [];
     const wanted = new Set(sliceKeys);
     for (let i = 0; i < allKeys.length; i++) {
       const k = allKeys[i];
-      running += netByMonth[k];
+      running = Calc.safeAdd(running, Calc.safeAdd(openingByMonth[k] || 0, netByMonth[k] || 0, 'گردش ماهانه نمودار سرمایه'), 'مانده نمودار سرمایه');
       if (wanted.has(k)) out.push({ label: k, value: running });
     }
     return out;
@@ -69,7 +85,7 @@ const Charts = (() => {
     const m = {};
     Calc.activeTx(DB.get().transactions).filter(t => t.type === 'expense').forEach(t => {
       const k = t.category || 'بدون دسته';
-      m[k] = (m[k] || 0) + t.amount;
+      m[k] = Calc.safeAdd(m[k] || 0, t.amount, 'جمع دسته‌بندی نمودار هزینه');
     });
     return Object.entries(m).map(([label, value]) => ({ label, value }));
   }

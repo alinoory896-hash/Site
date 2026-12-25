@@ -1,6 +1,6 @@
-/* Service Worker نسخه‌دار v51: HTML شبکه‌اول، دارایی‌های ثابت stale-while-revalidate */
+/* Service Worker نسخه‌دار v65.1: HTML شبکه‌اول، دارایی‌های ثابت stale-while-revalidate */
 const CACHE_PREFIX = 'capital-manager-';
-const CACHE = CACHE_PREFIX + 'v51';
+const CACHE = CACHE_PREFIX + 'v65.1';
 const ASSETS = [
   './index.html',
   './manifest.json',
@@ -69,7 +69,8 @@ self.addEventListener('fetch', event => {
     event.respondWith(fetch(request).then(response => {
       if (response && response.ok && response.type === 'basic') {
         const copy = response.clone();
-        caches.open(CACHE).then(cache => cache.put(request, copy)).catch(() => {});
+        const p = caches.open(CACHE).then(cache => cache.put(request, copy)).catch(() => {});
+        if (event.waitUntil) event.waitUntil(p);
       }
       return response;
     }).catch(async () => {
@@ -88,7 +89,8 @@ self.addEventListener('fetch', event => {
       const network = fetch(request).then(response => {
         if (response && response.ok && response.type === 'basic') {
           const copy = response.clone();
-          caches.open(CACHE).then(cache => cache.put(request, copy)).catch(() => {});
+          const p = caches.open(CACHE).then(cache => cache.put(request, copy)).catch(() => {});
+          if (event.waitUntil) event.waitUntil(p);
         }
         return response;
       }).catch(() => cached);

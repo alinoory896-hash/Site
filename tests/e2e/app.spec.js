@@ -1,13 +1,11 @@
 /* اسکریپت تست E2E با Playwright و ممیزی axe-core (P3-6)
-   نحوه اجرا (نیازمند نصب playwright و @axe-core/playwright):
-     npx http-server . -p 4173 -c-1 &
-     npx playwright test tests/e2e/app.spec.js
-   توجه: در محیط ساخت فعلی (بدون مرورگر/اینترنت) این اسکریپت اجرا نشده است.
+   نحوه اجرا: npm install && npx playwright install chromium && npm run test:e2e
+   وب‌سرور محلی توسط playwright.config.js راه‌اندازی می‌شود.
 */
 const { test, expect } = require('@playwright/test');
 const AxeBuilder = require('@axe-core/playwright').default;
 
-const URL = 'http://localhost:4173/index.html';
+const URL = '/index.html';
 
 test('جریان کامل: ساخت حساب، ثبت تراکنش، ابطال نرم، قرارداد قسطی و پشتیبان‌گیری', async ({ page }) => {
   await page.goto(URL);
@@ -83,4 +81,26 @@ test('ثبت سریع: چیپ‌های مبلغ و کنترل سرصفحه رو�
   await page.click('.ov form button[type="submit"]');
   await page.click('a[data-id="transactions"]');
   await expect(page.locator('.tx-day-head').first()).toContainText('امروز');
+});
+
+test('میانبر Ctrl+K به صفحه جستجو می‌رود', async ({ page }) => {
+  await page.goto(URL);
+  await page.keyboard.press('Control+k');
+  await expect(page.locator('#view input[type="search"], #view input[name="q"], #view input[type="text"]').first()).toBeFocused();
+});
+
+test('تکرار یک‌کلیکی تراکنش و آرشیو هدف پس‌انداز', async ({ page }) => {
+  await page.goto(URL);
+  await page.click('a[data-id="accounts"]');
+  await page.fill('form[data-submit="add-acc"] input[name="name"]', 'بانک آرشیو');
+  await page.fill('form[data-submit="add-acc"] input[name="opening"]', '500000');
+  await page.click('form[data-submit="add-acc"] button[type="submit"]');
+  await page.click('a[data-id="capital"]');
+  await page.fill('form[data-submit="add-goal"] input[name="title"]', 'لپ‌تاپ');
+  await page.fill('form[data-submit="add-goal"] input[name="target"]', '1000000');
+  await page.click('form[data-submit="add-goal"] button[type="submit"]');
+  await page.click('button[data-action="archive-goal"]');
+  await expect(page.locator('#view')).toContainText('آرشیو شده');
+  await page.click('button[data-action="unarchive-goal"]');
+  await expect(page.locator('#view')).not.toContainText('آرشیو شده');
 });

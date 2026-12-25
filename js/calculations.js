@@ -14,6 +14,19 @@ const Calc = (() => {
     return sign + Math.abs(Number(n) || 0).toString().replace(/\B(?=(\d{3})+$)/g, ",");
   };
   const fmtSigned = n => "<bdi dir=\"ltr\">" + fmt(n) + "</bdi>";
+  /* محاسبات مالی: هر جمع باید عدد صحیح امن باقی بماند؛ overflow هرگز بی‌صدا گرد نمی‌شود. */
+  function safeAdd(a, b, label = 'جمع مالی') {
+    if (!Number.isSafeInteger(a) || !Number.isSafeInteger(b)) throw new Error(label + ': یکی از مقادیر عدد صحیح امن نیست.');
+    const result = a + b;
+    if (!Number.isSafeInteger(result)) throw new Error(label + ': مجموع از محدوده عدد صحیح امن JavaScript خارج شد.');
+    return result;
+  }
+  function safeSum(values, selector = value => value, label = 'جمع مالی') {
+    let total = 0;
+    for (const value of values || []) total = safeAdd(total, selector(value), label);
+    return total;
+  }
+  const safeSubtract = (a, b, label = 'تفریق مالی') => safeAdd(a, -b, label);
   const div = (a, b) => ~~(a / b);
   /* میلادی ← شمسی (الگوریتم jalaali) */
   function toJalali(gy, gm, gd) {
@@ -124,6 +137,6 @@ const Calc = (() => {
 
   return {
     latin, toGregorian, addDays, addMonths, parseMoney, fmt, fmtSigned, isoToJ, jToIso, todayIso, monthKey, toJalali, isValidJ, monthDaysJ, isValidIso,
-    IN_TYPES, OUT_TYPES, ALL_TX_TYPES, esc, normText, activeTx, trimLimit, safeCsvCell, safeXlsCell, fnv1a
+    IN_TYPES, OUT_TYPES, ALL_TX_TYPES, esc, normText, activeTx, trimLimit, safeCsvCell, safeXlsCell, fnv1a, safeAdd, safeSum, safeSubtract
   };
 })();

@@ -23,7 +23,22 @@ const Tx = (() => {
     }
   }
 
-  const fields = ['type', 'title', 'amount', 'date', 'accountId', 'toAccountId', 'category', 'ref'];
+  function cleanTags(raw) {
+    const arr = Array.isArray(raw) ? raw : (typeof raw === 'string' ? raw.split(/[,،;؛]+/) : []);
+    const seen = new Set();
+    const out = [];
+    for (const item of arr) {
+      if (typeof item !== 'string' && typeof item !== 'number') continue;
+      const tg = Calc.trimLimit(String(item), 32);
+      if (!tg || seen.has(tg)) continue;
+      seen.add(tg);
+      out.push(tg);
+      if (out.length >= 10) break;
+    }
+    return out;
+  }
+
+  const fields = ['type', 'title', 'amount', 'date', 'accountId', 'toAccountId', 'category', 'ref', 'tags'];
   const pick = t => {
     const out = {};
     for (const k of fields) {
@@ -31,6 +46,7 @@ const Tx = (() => {
       if (k === 'title') out[k] = Calc.trimLimit(t[k], 160);
       else if (k === 'category') out[k] = Calc.trimLimit(t[k], 80);
       else if (k === 'ref') out[k] = Calc.trimLimit(t[k], 80);
+      else if (k === 'tags') out[k] = cleanTags(t[k]);
       else out[k] = t[k];
     }
     return out;
@@ -84,5 +100,5 @@ const Tx = (() => {
     });
   }
 
-  return { LABEL, BASIC, LINKED, editable, canVoid, add, update, remove, sorted, voidTx };
+  return { LABEL, BASIC, LINKED, editable, canVoid, cleanTags, add, update, remove, sorted, voidTx };
 })();

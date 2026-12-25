@@ -64,12 +64,17 @@ const Vault = (() => {
       if (sealed(localStorage.getItem(k))) throw new Error('داده رمزنگاری شده است؛ ابتدا قفل را باز کنید');
       localStorage.setItem(k, v); return;
     }
+    const hadPrev = cache.has(k), prevVal = cache.get(k);
     cache.set(k, v);
     pending = pending.then(async () => {
       const box = await seal(v);
       localStorage.setItem(k, box);
       if (typeof IDBStore !== 'undefined' && IDBStore && IDBStore.isSupported()) IDBStore.set(k, box);
-    }).catch(e => { failed = e; });
+    }).catch(e => {
+      if (hadPrev) cache.set(k, prevVal);
+      else cache.delete(k);
+      failed = e;
+    });
   };
   const refresh = async () => {
     if (!key) return;
@@ -84,7 +89,7 @@ const Vault = (() => {
   const unlock = async (pw, keys) => {
     const raw = localStorage.getItem(keys[0]), s = un64(raw.slice(TAG.length).split('.')[0]), k = await derive(pw, s);
     cache.set(keys[0], await open(raw, k));
-    for (const n of keys.slice(1)) { const v = localStorage.getItem(n); if (sealed(v)) { try { cache.set(n, await open(v, k)); } catch (_) {} } }
+    for (const n of keys.slice(1)) { const v = localStorage.getItem(n); if (sealed(v)) { try { cache.set(n, await open(v, k)); } catch (e) { console.warn('[Vault] unlock skipped key:', n, e && e.message); } } }
     key = k; salt = s;
   };
   const enable = async (pw, keys) => {
@@ -99,15 +104,48 @@ const Vault = (() => {
     }
     if (!ready.some(r => r[0] === keys[0])) throw new Error('هنوز داده‌ای برای رمزنگاری وجود ندارد');
     if (ready.some(r => localStorage.getItem(r[0]) !== r[1])) throw new Error('داده هم‌زمان تغییر کرد؛ دوباره تلاش کنید');
-    ready.forEach(([n, v, box]) => { localStorage.setItem(n, box); cache.set(n, v); });
-    key = k; salt = s;
+    const written = [];
+    const prevCache = new Map(cache);
+    try {
+      for (const [n, v, box] of ready) {
+        localStorage.setItem(n, box);
+        written.push([n, v]);
+        cache.set(n, v);
+      }
+      key = k; salt = s;
+    } catch (e) {
+      for (let i = written.length - 1; i >= 0; i--) {
+        const [n, oldV] = written[i];
+        try { localStorage.setItem(n, oldV); } catch (re) { console.warn('Vault enable rollback error:', re); }
+      }
+      cache.clear();
+      prevCache.forEach((v, n) => cache.set(n, v));
+      throw e;
+    }
   };
   const disable = async (pw, keys) => {
     await flush();
     if (!key) return;
     if (pw !== null) await open(localStorage.getItem(keys[0]), await derive(pw, salt)).catch(() => { throw new Error('رمز نادرست است'); });
-    cache.forEach((v, n) => localStorage.setItem(n, v));
-    key = null; cache.clear();
+    const prevRaw = [];
+    for (const [n] of cache) prevRaw.push([n, localStorage.getItem(n)]);
+    const written = [];
+    try {
+      for (const [n, v] of cache) {
+        localStorage.setItem(n, v);
+        written.push(n);
+      }
+      key = null; salt = null; cache.clear();
+    } catch (e) {
+      for (const [n, oldRaw] of prevRaw) {
+        if (!written.includes(n)) continue;
+        try {
+          if (oldRaw === null) localStorage.removeItem(n);
+          else localStorage.setItem(n, oldRaw);
+        } catch (re) { console.warn('Vault disable rollback error:', re); }
+      }
+      throw e;
+    }
   };
   return { get, set, refresh, flush, unlock, enable, disable, active: () => !!key, locked: k => !key && sealed(localStorage.getItem(k)) };
 })();
@@ -117,6 +155,9 @@ const DB = (() => {
   const SCHEMA_VERSION = 3;
   const CORRUPT_PREFIX = KEY + '-corrupt-';
   const AUTOSNAP_KEY = 'capital-manager-autosnap';
+  let idbOnly = false;
+  let lastIdbPromise = null;
+  const storageHealth = { mode: 'degraded', lastPersistedAt: null, lastPersistedRev: null, lastError: null };
   const STORAGE_BUDGET_BYTES = 5 * 1024 * 1024; // ~5MB سقف رایج localStorage
 
   const IN_TYPES = (typeof Calc !== 'undefined' && Calc.IN_TYPES) || ['deposit','income','installment_in','capital_in','recv_in'];
@@ -234,8 +275,19 @@ const DB = (() => {
       if (!['bank','cash','invest','other','credit'].includes(a.type)) errs.push('نوع حساب نامعتبر است');
       if (typeof a.opening !== 'number' || !Number.isSafeInteger(a.opening))
         errs.push(`موجودی اولیه حساب ${a.name} باید عدد صحیح امن باشد`);
+      else if (a.type !== 'credit' && a.opening < 0)
+        errs.push(`موجودی اولیه حساب ${a.name} نمی‌تواند منفی باشد (فقط حساب اعتباری مجاز است)`);
       if (a.archived != null && typeof a.archived !== 'boolean') errs.push('فیلد بایگانی حساب نامعتبر است');
     }
+
+    // memoized ISO validation speeds up 20k+ transaction loads significantly
+    const isoCache = new Map();
+    const isoMemo = d => {
+      if (typeof d !== 'string') return false;
+      let ok = isoCache.get(d);
+      if (ok === undefined) { ok = validIso(d); isoCache.set(d, ok); }
+      return ok;
+    };
 
     // transactions
     const txIds = new Set();
@@ -254,8 +306,15 @@ const DB = (() => {
         errs.push('حساب مقصد انتقال نامعتبر است');
       if (t.type !== 'transfer' && t.toAccountId && opts.strict) errs.push('حساب مقصد فقط برای انتقال مجاز است');
       if (t.toAccountId && !accIds.has(t.toAccountId) && opts.strict) errs.push('حساب مقصد یافت نشد');
-      if (!validIso(t.date)) errs.push(`تاریخ تراکنش نامعتبر: ${t.date}`);
+      if (!isoMemo(t.date)) errs.push(`تاریخ تراکنش نامعتبر: ${t.date}`);
       if (t.seq != null && (!Number.isSafeInteger(t.seq) || t.seq < 0)) errs.push('شماره ترتیب تراکنش (seq) نامعتبر است');
+      if (t.deletedGoalId != null && !idOk(t.deletedGoalId)) errs.push('شناسه هدف حذف‌شده تراکنش نامعتبر است');
+      if (t.deletedGoalTitle != null && typeof t.deletedGoalTitle !== 'string') errs.push('عنوان هدف حذف‌شده تراکنش نامعتبر است');
+      if (t.tags != null) {
+        if (!Array.isArray(t.tags) || t.tags.length > 10 || t.tags.some(tg => typeof tg !== 'string' || !tg.trim() || tg.length > 32)) {
+          errs.push('برچسب‌های تراکنش نامعتبر است (حداکثر ۱۰ برچسب و هرکدام تا ۳۲ نویسه)');
+        }
+      }
     }
 
     // contracts
@@ -269,8 +328,15 @@ const DB = (() => {
         for (const inst of c.installments) {
           if (!inst || typeof inst !== 'object') { errs.push('قسط نامعتبر است'); continue; }
           if (inst.payments && Array.isArray(inst.payments)) {
-            const sumP = inst.payments.filter(p => p && !p.voidedAt).reduce((s, p) => s + (p.amount || 0), 0);
-            if (sumP > Math.max(0, (inst.amount || 0) - (inst.discount || 0)) + (inst.penalty || 0))
+            let sumP = 0, paymentOverflow = false;
+            for (const payment of inst.payments) {
+              if (!payment || payment.voidedAt) continue;
+              const amount = payment.amount || 0, next = sumP + amount;
+              if (!Number.isSafeInteger(amount) || !Number.isSafeInteger(next)) { paymentOverflow = true; break; }
+              sumP = next;
+            }
+            if (paymentOverflow) errs.push('جمع پرداخت‌های قسط از محدوده عدد صحیح امن خارج شده است');
+            else if (sumP > Math.max(0, (inst.amount || 0) - (inst.discount || 0)) + (inst.penalty || 0))
               errs.push('جمع پرداخت‌های قسط از مبلغ بیشتر است');
           }
         }
@@ -364,6 +430,7 @@ const DB = (() => {
           if (!g || typeof g !== 'object') { errs.push('هدف پس‌انداز نامعتبر است'); continue; }
           registerId(g.id, 'هدف پس‌انداز');
           if (typeof g.title !== 'string' || !g.title.trim() || !Number.isSafeInteger(g.target) || g.target <= 0 || !Number.isSafeInteger(g.saved) || g.saved < 0) errs.push('ساختار هدف پس‌انداز نامعتبر است');
+          if (g.archived != null && typeof g.archived !== 'boolean') errs.push('وضعیت آرشیو هدف پس‌انداز نامعتبر است');
         }
       }
     }
@@ -373,6 +440,15 @@ const DB = (() => {
       registerId(a.id, 'دارایی');
       if (!['cash','bank','gold','fx','realestate','car','invest','other'].includes(a.type)) errs.push('نوع دارایی نامعتبر است');
       if (!Number.isSafeInteger(a.initial) || a.initial < 0 || !Number.isSafeInteger(a.current) || a.current < 0) errs.push('ارزش دارایی باید عدد صحیح امن و غیرمنفی باشد');
+      if (a.history != null) {
+        if (!Array.isArray(a.history)) errs.push('تاریخچه ارزش دارایی باید آرایه باشد');
+        else for (const h of a.history) {
+          if (!h || typeof h !== 'object' || !validIso(h.date) || !Number.isSafeInteger(h.value) || h.value < 0) {
+            errs.push('ساختار یکی از رکوردهای تاریخچه ارزش دارایی نامعتبر است');
+            break;
+          }
+        }
+      }
     }
 
     return errs;
@@ -469,7 +545,7 @@ const DB = (() => {
         bc.postMessage({ type: 'state-changed', rev });
         bc.close();
       }
-    } catch (_) {}
+    } catch (e) { console.debug('[DB] ignored non-fatal error:', e && e.message); }
   };
   let pendingNotify = [];
 
@@ -494,6 +570,7 @@ const DB = (() => {
       if (typeof a.name !== 'string' || !a.name.trim()) return 'نام حساب نامعتبر است';
       if (!['bank','cash','invest','other','credit'].includes(a.type)) return 'نوع حساب نامعتبر است';
       if (!Number.isSafeInteger(a.opening)) return 'موجودی اولیه باید عدد صحیح امن باشد';
+      if (a.type !== 'credit' && a.opening < 0) return 'موجودی اولیه منفی فقط برای حساب اعتباری مجاز است';
       seen.add(a.id); return '';
     }, 'حساب');
     const accountIds = new Set(out.accounts.map(a => a.id));
@@ -632,6 +709,13 @@ const DB = (() => {
         throw new Error('ثبات ارجاعی نقض شده: حساب مقصد انتقال ' + (t.title || t.id) + ' نامعتبر است.');
       }
     }
+    const goalIds = new Set((s.goals || []).map(g => g && g.id).filter(Boolean));
+    for (const t of (s.transactions || [])) {
+      if (!t || typeof t !== 'object' || !t.goalOf) continue;
+      if (!goalIds.has(t.goalOf)) {
+        throw new Error('ثبات ارجاعی نقض شده: هدف پس‌انداز تراکنش ' + (t.title || t.id) + ' وجود ندارد.');
+      }
+    }
     for (const r of (s.recurring || [])) {
       if (!r || typeof r !== 'object') continue;
       if (!accIds.has(r.accountId)) {
@@ -662,8 +746,8 @@ const DB = (() => {
     }
     for (const account of (s.accounts || [])) {
       let balance = Number.isSafeInteger(account.opening) ? account.opening : 0;
-      const floor = Math.min(0, balance);
       const isCredit = account.type === 'credit';
+      const floor = isCredit ? Math.min(0, balance) : 0;
       const ledger = (txByAcc.get(account.id) || []).slice().sort(compareTx);
       // تجمیع بر اساس تاریخ تا کف روی مانده پایان روز بررسی شود
       const daily = new Map();
@@ -740,9 +824,22 @@ const DB = (() => {
   function commit(fn) {
     if (writeLocked) throw new Error('ذخیره‌سازی قفل شده است؛ ابتدا داده خراب را بازیابی یا آگاهانه پاک‌سازی کنید.');
     if (storageUnavailable) throw new Error('فضای ذخیره‌سازی مرورگر در دسترس نیست؛ خروجی پشتیبان بگیرید یا دسترسی مرورگر را فعال کنید.');
-    let snap = JSON.stringify(state), oldRev = state.rev || 0, oldKnown = lastKnownRev, remoteLoaded = false;
+    const snap = JSON.stringify(state), oldRev = state.rev || 0, oldKnown = lastKnownRev;
+    let remoteLoaded = false;
+    const rollback = () => {
+      if (!remoteLoaded) {
+        restoreInPlace(snap);
+        state.rev = oldRev;
+        lastKnownRev = oldKnown;
+        cacheEpoch++;
+      }
+    };
+    const emitCommit = rev => {
+      broadcastStateChanged(rev);
+      listeners.forEach(cb => { try { cb({ type: 'commit', rev }); } catch (err) { console.warn('commit listener error:', err); } });
+    };
     try {
-      const raw = unpack(Vault.get(KEY));
+      const raw = idbOnly ? null : unpack(Vault.get(KEY));
       if (raw) {
         const latest = JSON.parse(raw);
         if (latest.rev != null && (!Number.isSafeInteger(latest.rev) || latest.rev < 0)) {
@@ -755,7 +852,7 @@ const DB = (() => {
           applyInPlace(remote);
           lastKnownRev = remote.rev;
           remoteLoaded = true;
-          listeners.forEach(cb => { try { cb({ type: 'remote', rev: remote.rev }); } catch (_) {} });
+          listeners.forEach(cb => { try { cb({ type: 'remote', rev: remote.rev }); } catch (e) { console.warn('[DB] listener error:', e && e.message); } });
           throw new Error('داده در تب دیگری تغییر کرده است؛ اطلاعات تازه بارگذاری شد. عملیات را دوباره بررسی و ثبت کنید.');
         }
       }
@@ -766,19 +863,68 @@ const DB = (() => {
       state.version = SCHEMA_VERSION;
       state.rev = oldRev + 1;
       const serialized = JSON.stringify(state);
-      Vault.set(KEY, pack(serialized));
-      mirrorIDB(KEY, serialized);
-      lastKnownRev = state.rev;
-      cacheEpoch++;
-      const emitCommit = rev => {
-        broadcastStateChanged(rev);
-        listeners.forEach(cb => { try { cb({ type: 'commit', rev }); } catch (err) { console.warn('commit listener error:', err); } });
+      const idbPrimary = idbAvailable() && !Vault.active();
+
+      const finalize = () => {
+        let localCacheWritten = false;
+        try {
+          Vault.set(KEY, pack(serialized));
+          localCacheWritten = true;
+          idbOnly = false;
+          storageFailure = null;
+        } catch (lsErr) {
+          if (!idbPrimary) throw lsErr;
+          // IndexedDB قبلاً transaction را کامل کرده است؛ داده پایدار است، اما mirror محلی در حالت degraded قرار می‌گیرد.
+          idbOnly = true;
+          storageFailure = lsErr;
+        }
+        if (!idbPrimary) mirrorIDB(KEY, serialized);
+        lastKnownRev = state.rev;
+        cacheEpoch++;
+        storageHealth.lastPersistedAt = new Date().toISOString();
+        storageHealth.lastPersistedRev = state.rev;
+        storageHealth.lastError = storageFailure ? String(storageFailure.message || storageFailure) : null;
+        storageHealth.mode = idbPrimary ? (localCacheWritten ? 'dual-write' : 'IndexedDB-only') : 'localStorage-primary';
+        if (deferNotify) pendingNotify.push(state.rev);
+        else emitCommit(state.rev);
+        return true;
       };
-      if (deferNotify) pendingNotify.push(state.rev);
-      else emitCommit(state.rev);
+
+      if (idbPrimary) {
+        if (!IDBStore || typeof IDBStore.putWithRev !== 'function') {
+          throw new Error('ذخیره‌سازی امن IndexedDB در این نسخه در دسترس نیست؛ عملیات مالی ثبت نشد.');
+        }
+        // IndexedDB در مسیر دارای قابلیت، منبع پایدار اصلی است. ابتدا transaction اتمیک را کامل می‌کنیم؛
+        // تنها پس از oncomplete اجازه mirror محلی و انتشار رویداد commit داده می‌شود.
+        lastIdbPromise = IDBStore.putWithRev(KEY, serialized, KEY + ':rev', oldRev, state.rev);
+        return lastIdbPromise.then(result => {
+          if (!result || result.ok !== true) {
+            const conflict = result && result.conflict;
+            const err = new Error(conflict
+              ? 'تعارض ذخیره‌سازی: داده در تب دیگری تغییر کرده است. نسخه جدید را بارگذاری و دوباره بررسی کنید.'
+              : 'ذخیره‌سازی پایدار IndexedDB تأیید نشد؛ عملیات ثبت نشد.');
+            if (conflict) err.code = 'STORAGE_CONFLICT';
+            throw err;
+          }
+          return finalize();
+        }).catch(async err => {
+          rollback();
+          storageFailure = err;
+          storageHealth.mode = 'error';
+          storageHealth.lastError = String(err && err.message || err);
+          if (err && err.code === 'STORAGE_CONFLICT') {
+            try { await restoreFromIDBIfNewer(); } catch (restoreErr) { console.warn('[DB] همگام‌سازی پس از تعارض ذخیره‌سازی ناموفق بود:', restoreErr && restoreErr.message); }
+          }
+          throw err;
+        });
+      }
+
+      return finalize();
     } catch (e) {
-      if (!remoteLoaded) { restoreInPlace(snap); state.rev = oldRev; lastKnownRev = oldKnown; cacheEpoch++; }
+      rollback();
       if (e && (e.name === 'QuotaExceededError' || e.code === 22)) storageFailure = e;
+      storageHealth.mode = 'error';
+      storageHealth.lastError = String(e && e.message || e);
       throw e;
     }
   }
@@ -786,14 +932,51 @@ const DB = (() => {
   const get = () => state;
   const getCacheEpoch = () => cacheEpoch;
 
+  const LEASE_KEY = KEY + ':lease';
+  const LEASE_TTL_MS = 5000;
   function withExclusiveLock(fn) {
     if (typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function') {
       return navigator.locks.request(KEY + ':commit', { mode: 'exclusive' }, fn);
     }
-    return fn();
+    // در مرورگر واقعی، بدون Web Locks فقط CAS اتمیک IndexedDB (در حالت غیر Vault) قابل اتکاست.
+    // localStorage lease یک compare-and-swap اتمیک نیست؛ بنابراین در حالت ناامن نوشتن مالی را متوقف می‌کنیم.
+    if (typeof window !== 'undefined' && typeof document !== 'undefined' && navigator && typeof navigator.userAgent === 'string' && navigator.userAgent.length > 0 && (!idbAvailable() || Vault.active())) {
+      throw new Error('این مرورگر قفل اتمیک چندتب ندارد و ذخیره‌سازی تراکنشی امن نیز در دسترس نیست. برای جلوگیری از تداخل داده‌های مالی، ثبت و ویرایش غیرفعال شد؛ از مرورگر به‌روز دارای Web Locks یا IndexedDB استفاده کنید.');
+    }
+    // lease فقط برای کاهش برخوردهای ساده است؛ تضمین هم‌زمانی از کنترل revision اتمیک IndexedDB حاصل می‌شود.
+    const token = uid() + ':' + Date.now();
+    try {
+      const raw = localStorage.getItem(LEASE_KEY);
+      if (raw) {
+        const [, ts] = String(raw).split(':');
+        if (Number(ts) > Date.now() - LEASE_TTL_MS) {
+          throw new Error('تب دیگری هم‌زمان در حال ذخیره‌سازی است؛ لحظه‌ای صبر کنید و دوباره تلاش کنید.');
+        }
+      }
+      localStorage.setItem(LEASE_KEY, token);
+    } catch (e) {
+      if (e && e.message && e.message.includes('تب دیگری')) throw e;
+    }
+    const release = () => {
+      try {
+        if (localStorage.getItem(LEASE_KEY) !== token) return;
+        if (typeof localStorage.removeItem === 'function') localStorage.removeItem(LEASE_KEY);
+        else localStorage.setItem(LEASE_KEY, '');
+      } catch (e) { console.debug('[DB] lease release failed:', e && e.message); }
+    };
+    try {
+      const res = fn();
+      if (res && typeof res.then === 'function') return res.finally(release);
+      release();
+      return res;
+    } catch (e) {
+      release();
+      throw e;
+    }
   }
   const locked = work => withExclusiveLock(Vault.active() ? async () => {
     await Vault.refresh();
+    const snap = JSON.stringify(state), oldKnown = lastKnownRev, oldHealth = { ...storageHealth };
     deferNotify = true;
     pendingNotify = [];
     try {
@@ -808,8 +991,15 @@ const DB = (() => {
       });
       return r;
     } catch (e) {
+      restoreInPlace(snap);
+      lastKnownRev = oldKnown;
+      cacheEpoch++;
       pendingNotify = [];
       deferNotify = false;
+      storageHealth.mode = 'error';
+      storageHealth.lastPersistedAt = oldHealth.lastPersistedAt;
+      storageHealth.lastPersistedRev = oldHealth.lastPersistedRev;
+      storageHealth.lastError = String(e && e.message || e);
       throw e;
     }
   } : work);
@@ -820,12 +1010,15 @@ const DB = (() => {
     if (preErrs.length) {
       throw new Error('فایل پشتیبان معتبر نیست:\n' + preErrs.slice(0, 8).join('\n'));
     }
-    const migrated = migrate(obj && obj.version ? obj.version : 1, obj);
-    const errs = validate(migrated, { strict: true, skipClone: true });
-    if (errs.length) {
-      throw new Error('فایل پشتیبان معتبر نیست:\n' + errs.slice(0, 8).join('\n'));
+    const srcVer = obj && obj.version ? obj.version : 1;
+    const migrated = migrate(srcVer, obj);
+    if (srcVer !== SCHEMA_VERSION) {
+      const errs = validate(migrated, { strict: true, skipClone: true });
+      if (errs.length) {
+        throw new Error('فایل پشتیبان معتبر نیست:\n' + errs.slice(0, 8).join('\n'));
+      }
     }
-    commit(s => {
+    return commit(s => {
       const normalized = normalize(migrated);
       normalized.rev = (state.rev || 0) + 1;
       Object.keys(s).forEach(k => delete s[k]);
@@ -853,42 +1046,96 @@ const DB = (() => {
     }
   }
 
-  /* جایگزینی/بازیابی با یک setItem نهایی؛ هرگز کلید فعال را پیش از موفقیت حذف نمی‌کنیم. */
+  /* بازیابی اتمیک: تا تأیید IndexedDB یا ذخیره موفق localStorage، state فعال تغییر نمی‌کند. */
   function persistReplacement(candidate, preserveCorrupt = true) {
     const migrated = migrate(candidate && candidate.version ? candidate.version : 1, candidate);
     const errs = validate(migrated, { strict: true, skipClone: true });
     if (errs.length) throw new Error('فایل پشتیبان معتبر نیست:\n' + errs.slice(0, 8).join('\n'));
     const next = normalize(migrated);
-    next.rev = Math.max(Number.isSafeInteger(lastKnownRev) ? lastKnownRev : 0, Number.isSafeInteger(state.rev) ? state.rev : 0) + 1;
+    const oldRev = Math.max(Number.isSafeInteger(lastKnownRev) ? lastKnownRev : 0, Number.isSafeInteger(state.rev) ? state.rev : 0);
+    next.rev = oldRev + 1;
     assertReferentialIntegrity(next);
     assertLedgerBalances(next, next);
-
-    if (preserveCorrupt && corruptRaw != null) {
-      localStorage.setItem(CORRUPT_PREFIX + Date.now(), corruptRaw);
-    }
     const serialized = JSON.stringify(next);
-    Vault.set(KEY, pack(serialized));
-    mirrorIDB(KEY, serialized);
+    const idbPrimary = idbAvailable() && !Vault.active();
 
-    applyInPlace(next);
-    lastKnownRev = next.rev;
-    writeLocked = false;
-    storageUnavailable = false;
-    storageFailure = null;
-    corruptRaw = null;
-    broadcastStateChanged(next.rev);
-    listeners.forEach(cb => { try { cb({ type: 'commit', rev: next.rev }); } catch (err) { console.warn('commit listener error:', err); } });
-    return state;
+    const finish = () => {
+      let localCacheWritten = false;
+      try {
+        Vault.set(KEY, pack(serialized));
+        localCacheWritten = true;
+        idbOnly = false;
+        storageFailure = null;
+      } catch (e) {
+        if (!idbPrimary) throw e;
+        idbOnly = true;
+        storageFailure = e;
+      }
+      applyInPlace(next);
+      lastKnownRev = next.rev;
+      writeLocked = false;
+      storageUnavailable = false;
+      corruptRaw = null;
+      storageHealth.mode = idbPrimary ? (localCacheWritten ? 'dual-write' : 'IndexedDB-only') : 'localStorage-primary';
+      storageHealth.lastPersistedAt = new Date().toISOString();
+      storageHealth.lastPersistedRev = next.rev;
+      storageHealth.lastError = storageFailure ? String(storageFailure.message || storageFailure) : null;
+      broadcastStateChanged(next.rev);
+      listeners.forEach(cb => { try { cb({ type: 'commit', rev: next.rev }); } catch (err) { console.warn('[DB] listener error:', err && err.message); } });
+      return state;
+    };
+
+    const preserveCorruptCopy = () => {
+      if (!preserveCorrupt || corruptRaw == null) return idbPrimary ? Promise.resolve() : null;
+      const archiveKey = CORRUPT_PREFIX + Date.now();
+      try {
+        localStorage.setItem(archiveKey, corruptRaw);
+        return idbPrimary ? Promise.resolve() : null;
+      } catch (e) {
+        if (!idbPrimary) throw e;
+        return IDBStore.set(archiveKey, corruptRaw).then(ok => {
+          if (!ok) throw new Error('نسخه خام داده خراب حفظ نشد؛ بازیابی متوقف شد.');
+        });
+      }
+    };
+
+    if (idbPrimary) {
+      if (!IDBStore || typeof IDBStore.putWithRev !== 'function') throw new Error('ذخیره‌سازی پایدار برای بازیابی در دسترس نیست.');
+      return Promise.resolve(preserveCorruptCopy()).then(() =>
+        IDBStore.putWithRev(KEY, serialized, KEY + ':rev', oldRev, next.rev)
+      ).then(result => {
+        if (!result || result.ok !== true) throw new Error(result && result.conflict
+          ? 'بازیابی به‌دلیل تغییر هم‌زمان داده در تب دیگر متوقف شد؛ صفحه را تازه‌سازی کنید.'
+          : 'ذخیره پایدار نسخه بازیابی‌شده تأیید نشد.');
+        return finish();
+      }).catch(e => {
+        storageFailure = e;
+        storageHealth.mode = 'error';
+        storageHealth.lastError = String(e && e.message || e);
+        throw e;
+      });
+    }
+
+    if (preserveCorrupt && corruptRaw != null) localStorage.setItem(CORRUPT_PREFIX + Date.now(), corruptRaw);
+    const result = finish();
+    mirrorIDB(KEY, serialized);
+    return result;
   }
 
   function recover(obj) {
-    try { return persistReplacement(obj, true); }
-    catch (e) { storageFailure = e; throw e; }
+    try {
+      const result = persistReplacement(obj, true);
+      if (result && typeof result.then === 'function') return result.catch(e => { storageFailure = e; throw e; });
+      return result;
+    } catch (e) { storageFailure = e; throw e; }
   }
   function recoverWithLock(obj) { return locked(() => recover(obj)); }
   function startFresh() {
-    try { return persistReplacement(empty(), true); }
-    catch (e) { storageFailure = e; throw e; }
+    try {
+      const result = persistReplacement(empty(), true);
+      if (result && typeof result.then === 'function') return result.catch(e => { storageFailure = e; throw e; });
+      return result;
+    } catch (e) { storageFailure = e; throw e; }
   }
   function startFreshWithLock() { return withExclusiveLock(() => startFresh()); }
 
@@ -903,20 +1150,20 @@ const DB = (() => {
         corruptRaw = raw;
         writeLocked = true;
         storageFailure = e;
-        listeners.forEach(fn => { try { fn({ type: 'locked', reason: 'داده تب دیگر خراب است' }); } catch (_) {} });
+        listeners.forEach(fn => { try { fn({ type: 'locked', reason: 'داده تب دیگر خراب است' }); } catch (err) { console.warn('[DB] listener error:', err && err.message); } });
         return false;
       }
       if (parsed && parsed.version > SCHEMA_VERSION) {
         writeLocked = true;
         storageFailure = new Error('نسخه داده تب دیگر جدیدتر از برنامه است');
-        listeners.forEach(fn => { try { fn({ type: 'locked', reason: 'نسخه داده تب دیگر جدیدتر است' }); } catch (_) {} });
+        listeners.forEach(fn => { try { fn({ type: 'locked', reason: 'نسخه داده تب دیگر جدیدتر است' }); } catch (err) { console.warn('[DB] listener error:', err && err.message); } });
         return false;
       }
       const remoteRev = parsed.rev || 0;
       if (!Number.isSafeInteger(remoteRev) || remoteRev < 0) {
         writeLocked = true;
         storageFailure = new Error('شماره بازبینی داده دیگر نامعتبر است');
-        listeners.forEach(fn => { try { fn({ type: 'locked', reason: 'شماره بازبینی نامعتبر است' }); } catch (_) {} });
+        listeners.forEach(fn => { try { fn({ type: 'locked', reason: 'شماره بازبینی نامعتبر است' }); } catch (err) { console.warn('[DB] listener error:', err && err.message); } });
         return false;
       }
       if (remoteRev > lastKnownRev) {
@@ -935,16 +1182,16 @@ const DB = (() => {
 
   if (typeof window !== 'undefined') {
     window.addEventListener('storage', e => {
-      if (e.key === KEY && e.newValue) Vault.refresh().then(checkRemote).catch(() => {});
+      if (e.key === KEY && e.newValue) Vault.refresh().then(checkRemote).catch(err => { console.warn('[DB] دریافت تغییرات تب دیگر ناموفق بود:', err && err.message); });
     });
     try {
       if (typeof BroadcastChannel !== 'undefined') {
         const bc = new BroadcastChannel('capital-manager');
         bc.onmessage = msg => {
-          if (msg.data && msg.data.type === 'state-changed') Vault.refresh().then(checkRemote).catch(() => {});
+          if (msg.data && msg.data.type === 'state-changed') Vault.refresh().then(checkRemote).catch(err => { console.warn('[DB] دریافت تغییرات تب دیگر ناموفق بود:', err && err.message); });
         };
       }
-    } catch (_) {}
+    } catch (e) { console.debug('[DB] broadcast/storage sync ignored:', e && e.message); }
   }
 
   function onChange(fn) {
@@ -1002,7 +1249,7 @@ const DB = (() => {
   function mirrorIDB(k, serialized) {
     try {
       if (!Vault.active() && idbAvailable()) IDBStore.set(k, serialized);
-    } catch (_) {}
+    } catch (e) { console.debug('[DB] broadcast/storage sync ignored:', e && e.message); }
   }
   async function restoreFromIDBIfNewer() {
     if (!idbAvailable()) return false;
@@ -1024,8 +1271,8 @@ const DB = (() => {
       applyInPlace(safe);
       lastKnownRev = safe.rev;
       cacheEpoch++;
-      try { Vault.set(KEY, pack(JSON.stringify(safe))); } catch (_) {}
-      listeners.forEach(cb => { try { cb({ type: 'remote', rev: safe.rev, source: 'idb' }); } catch (_) {} });
+      try { Vault.set(KEY, pack(JSON.stringify(safe))); } catch (e) { console.warn('[DB] localStorage mirror failed:', e && e.message); }
+      listeners.forEach(cb => { try { cb({ type: 'remote', rev: safe.rev, source: 'idb' }); } catch (e) { console.warn('[DB] listener error:', e && e.message); } });
       return true;
     } catch (_) {
       return false;
@@ -1052,7 +1299,7 @@ const DB = (() => {
       }
       const pct = Math.min(100, Math.round((bytes / STORAGE_BUDGET_BYTES) * 100));
       const idbSupported = idbAvailable();
-      return { bytes, budget: STORAGE_BUDGET_BYTES, pct, keys, nearLimit: pct >= 70, idbSupported, mode: idbSupported ? 'idb+ls' : 'ls' };
+      return { bytes, budget: STORAGE_BUDGET_BYTES, pct, keys, nearLimit: pct >= 70, idbSupported, mode: idbSupported ? (storageHealth.mode === 'dual-write' ? 'idb+ls' : storageHealth.mode) : 'ls', health: { ...storageHealth } };
     } catch (_) {
       return { bytes: 0, budget: STORAGE_BUDGET_BYTES, pct: 0, keys: 0, nearLimit: false };
     }
@@ -1125,14 +1372,17 @@ const DB = (() => {
 
   return {
     SCHEMA_VERSION, get, getCacheEpoch, commit, commitWithLock,
-    supportsAtomicLocks: () => typeof navigator !== 'undefined' && !!(navigator.locks && typeof navigator.locks.request === 'function'),
+    supportsAtomicLocks: () => (typeof navigator !== 'undefined' && !!(navigator.locks && typeof navigator.locks.request === 'function')) || (idbAvailable() && !Vault.active()),
     uid, nextSeq, compareTx, replace, replaceWithLock, recover, recoverWithLock,
     startFreshWithLock, startFresh, saveAutoSnapshot, getAutoSnapshot,
     empty, validate, quarantineInvalidRecords, checkRemote, onChange, migrate, pushAudit, log,
     storageStats, clearQuarantine, findBalanceViolations, convertCurrencyUnit,
     syncToIDB: () => idbAvailable() ? IDBStore.set(KEY, JSON.stringify(state)) : Promise.resolve(false),
     restoreFromIDBIfNewer,
-    getStorageMode: () => idbAvailable() ? 'idb+ls' : 'ls',
+    storageMode: () => storageHealth.mode === 'degraded' && !idbAvailable() ? 'localStorage-primary' : (storageHealth.mode || 'degraded'),
+    flushIDB: () => lastIdbPromise || Promise.resolve(null),
+    getStorageMode: () => !idbAvailable() ? 'ls' : (storageHealth.mode === 'dual-write' ? 'idb+ls' : storageHealth.mode),
+    storageHealth: () => ({ ...storageHealth }),
     KEY, AUTOSNAP_KEY,
     recoveryInfo: () => ({ writeLocked, storageUnavailable, corruptRaw, storageFailure }),
     downloadCorruptRaw: () => corruptRaw

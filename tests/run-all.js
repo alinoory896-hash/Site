@@ -1,4 +1,4 @@
-/* اجرای یکپارچه تمام ۱۱ مجموعه تست Node — اجرا: node tests/run-all.js */
+/* اجرای یکپارچه مجموعه تست‌های Node — اجرا: node tests/run-all.js */
 const { execFileSync } = require('child_process');
 const path = require('path');
 
@@ -13,7 +13,18 @@ const suites = [
   'p9-v25-audit.js',
   'p10-idb-storage.js',
   'p11-fixes.js',
-  'p12-v41-audit.js'
+  'p12-v41-audit.js',
+  'p13-v55-audit.js',
+  'p14-v56-audit.js',
+  'p15-v59-audit.js',
+  'p16-v60-esm-idb.js',
+  'p17-v61-audit.js',
+  'p18-v62-audit.js',
+  'p19-v63-audit.js',
+  'p20-v64-tags.js',
+  'p21-v65-audit.js',
+  'p22-v66-hardening.js',
+  'p23-idb-transaction.js'
 ];
 
 let failed = 0;

@@ -62,8 +62,8 @@ const Backup = (() => {
   };
 
   const exportCSV = () => {
-    const rows = [['تاریخ', 'نوع', 'عنوان', 'دسته', 'حساب', 'مقصد', 'مبلغ', 'پیگیری']]
-      .concat(Tx.sorted(false).map(t => [Calc.isoToJ(t.date), Tx.LABEL[t.type], t.title, t.category || '', Accounts.name(t.accountId), t.toAccountId ? Accounts.name(t.toAccountId) : '', t.amount, t.ref || '']));
+    const rows = [['تاریخ', 'نوع', 'عنوان', 'دسته', 'حساب', 'مقصد', 'مبلغ', 'پیگیری', 'برچسب‌ها']]
+      .concat(Tx.sorted(false).map(t => [Calc.isoToJ(t.date), Tx.LABEL[t.type], t.title, t.category || '', Accounts.name(t.accountId), t.toAccountId ? Accounts.name(t.toAccountId) : '', t.amount, t.ref || '', Array.isArray(t.tags) ? t.tags.join(' | ') : '']));
     dl('transactions.csv', '\uFEFF' + rows.map(r => r.map(safeCsvCell).join(',')).join('\n'), 'text/csv');
   };
 

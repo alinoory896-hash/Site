@@ -97,7 +97,15 @@ const ACTIONS = {
     { name: 'acc', label: 'حساب', kind: 'select', options: accList() },
     { name: 'date', label: 'تاریخ', kind: 'date', value: jNow() }
   ]).then(r => r && safe(async () => { await Inst.registerPrepay(el.dataset.id, r.acc, Calc.jToIso(r.date)); toast('پیش‌پرداخت ثبت شد'); render(); })),
-  'scroll-form': () => { const f = document.querySelector('#view form'); if (f) f.scrollIntoView({ behavior: 'smooth' }); },
+  'scroll-form': () => {
+    const f = document.querySelector('#view form[data-submit="add-contract"]') || document.querySelector('#view form');
+    if (!f) return;
+    const box = f.closest && f.closest('details.box');
+    if (box) box.open = true;
+    f.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const first = f.querySelector('input:not([type="hidden"]):not([disabled]), select:not([disabled])');
+    if (first) try { first.focus({ preventScroll: true }); } catch (_) {}
+  },
   'pay-multi': el => safe(async () => {
     const r = await UI.ask('پرداخت چند قسط', [{ name: 'a', label: 'مبلغ کل (بر اساس قدیمی‌ترین سررسید توزیع می‌شود)', kind: 'money' }]);
     if (r) { const p = pctx(); await Inst.pay(el.dataset.id, Calc.parseMoney(r.a), p.acc, p.date); render(); }
@@ -225,6 +233,14 @@ const ACTIONS = {
     await Savings.withdraw(g.id, amt, r.accountId, iso);
     toast('مبلغ از پس‌انداز کم و به حساب اضافه شد'); render();
   }),
+  'archive-goal': el => safe(async () => {
+    await Savings.archiveGoal(el.dataset.id);
+    toast('هدف آرشیو شد (تاریخچه و امکان ابطال حفظ می‌ماند)'); render();
+  }),
+  'unarchive-goal': el => safe(async () => {
+    await Savings.unarchiveGoal(el.dataset.id);
+    toast('هدف از آرشیو خارج شد'); render();
+  }),
   'del-goal': el => UI.confirm('حذف هدف', 'این هدف پس‌انداز حذف شود؟', 'حذف', true).then(ok => ok && safe(async () => {
     await Savings.removeGoal(el.dataset.id);
     toast('هدف حذف شد'); render();
@@ -246,8 +262,34 @@ const ACTIONS = {
   'real-plan': el => safe(async () => { await Cal.realize(el.dataset.id, $('#calAcc').value); toast('تراکنش ثبت شد'); render(); }),
   'del-plan': el => UI.confirm('حذف برنامه', 'این برنامه مالی حذف شود؟', 'حذف', true).then(ok => ok && safe(async () => { await Cal.removePlanned(el.dataset.id); toast('حذف شد'); render(); })),
   'set-asset-val': el => safe(async () => {
-    const r = await UI.ask('تغییر ارزش دارایی', [{ name: 'v', label: 'ارزش جدید', kind: 'money' }]);
-    if (r) { await Capital.setValue(el.dataset.id, Calc.parseMoney(r.v)); toast('به‌روز شد'); render(); }
+    const r = await UI.ask('تغییر ارزش دارایی', [
+      { name: 'v', label: 'ارزش جدید', kind: 'money' },
+      { name: 'd', label: 'تاریخ ارزش‌گذاری (اختیاری)', kind: 'date', optional: true, value: Calc.isoToJ(Calc.todayIso()) }
+    ]);
+    if (r) {
+      const iso = r.d ? Calc.jToIso(r.d) : Calc.todayIso();
+      if (!iso || !Calc.isValidIso(iso)) throw new Error('تاریخ ارزش‌گذاری نامعتبر است');
+      await Capital.setValue(el.dataset.id, Calc.parseMoney(r.v), iso);
+      toast('ارزش و تاریخچه دارایی به‌روز شد'); render();
+    }
+  }),
+  'dup-tx': el => safe(async () => {
+    const t = (DB.get().transactions || []).find(x => x.id === el.dataset.id);
+    if (!t) throw new Error('تراکنش یافت نشد');
+    const ok = await UI.confirm('تکرار تراکنش', `«${t.title}» با مبلغ ${Calc.fmt(t.amount)} با تاریخ امروز دوباره ثبت شود؟`, 'ثبت', false);
+    if (!ok) return;
+    await Tx.add({
+      type: t.type,
+      title: t.title,
+      amount: t.amount,
+      date: Calc.todayIso(),
+      accountId: t.accountId,
+      toAccountId: t.toAccountId || '',
+      category: t.category || '',
+      ref: '',
+      tags: Array.isArray(t.tags) ? [...t.tags] : []
+    });
+    toast('تراکنش با تاریخ امروز تکرار شد'); render();
   }),
   'del-asset': el => UI.confirm('حذف دارایی', 'این دارایی حذف شود؟', 'حذف', true).then(ok => ok && safe(async () => { await Capital.removeAsset(el.dataset.id); toast('حذف شد'); render(); })),
   'rm-cat': el => UI.confirm('حذف دسته', 'این دسته حذف شود؟', 'حذف', true).then(ok => ok && safe(async () => { await Cats.remove(el.dataset.kind, el.dataset.name); toast('حذف شد'); render(); })),
@@ -325,7 +367,7 @@ const SUBMITS = {
   'noop': () => {},
   'add-tx': f => safe(async () => {
     const v = fd(f);
-    const t = { type: v.type, title: v.title.trim(), amount: Calc.parseMoney(v.amount), date: Calc.jToIso(v.date), accountId: v.accountId, toAccountId: v.type === 'transfer' ? v.toAccountId : '', category: v.category.trim(), ref: v.ref.trim() };
+    const t = { type: v.type, title: v.title.trim(), amount: Calc.parseMoney(v.amount), date: Calc.jToIso(v.date), accountId: v.accountId, toAccountId: v.type === 'transfer' ? v.toAccountId : '', category: v.category.trim(), ref: v.ref.trim(), tags: v.tags || '' };
     if (EDIT) { await Tx.update(EDIT, t); EDIT = null; toast('ویرایش شد'); }
     else { await Tx.add(t); toast('ثبت شد'); }
     render();
@@ -426,6 +468,27 @@ const CHANGES = {
   'toggle-voided': el => { SHOW_VOIDED = el.checked; TXPAGE = 0; render({ preserveForms: true }); },
   'toggle-archived-acc': el => { SHOW_ARCHIVED_ACC = el.checked; render({ preserveForms: true }); },
   'tx-type-change': el => { const w = document.getElementById('toAccWrap'); if (w) w.classList.toggle('hidden', el.value !== 'transfer'); },
+  'dryrun-restore-file': el => safe(async () => {
+    const f = el.files && el.files[0];
+    el.value = '';
+    if (!f) return;
+    if (f.size > 15 * 1024 * 1024) throw new Error('حجم فایل پشتیبان بیش از ۱۵ مگابایت است');
+    const txt = await f.text();
+    let parsed;
+    try { parsed = JSON.parse(txt); } catch (_) { throw new Error('فایل JSON معتبر نیست'); }
+    if (parsed && parsed.encrypted === true) {
+      toast('فایل رمزگذاری‌شده است؛ برای بررسی کامل رمز آن را در بازیابی وارد کنید');
+      return;
+    }
+    const payload = parsed && parsed.data && typeof parsed.data === 'object' ? parsed.data : parsed;
+    const errs = DB.validate(payload, { strict: true });
+    if (errs.length) {
+      await UI.confirm('خطا در سلامت پشتیبان', errs.slice(0, 6).join('\n'), 'متوجه شدم', true);
+      return;
+    }
+    const summary = `حساب‌ها: ${(payload.accounts || []).length} | تراکنش‌ها: ${(payload.transactions || []).length} | قراردادها: ${(payload.contracts || []).length}`;
+    toast('فایل پشتیبان سالم است — ' + summary);
+  }),
   'restore-file': el => restoreFile(el)
 };
 

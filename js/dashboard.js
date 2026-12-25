@@ -2,13 +2,25 @@
 const Dash = (() => {
   function stats() {
     const s = DB.get(), cur = Calc.monthKey(Calc.todayIso());
-    const active = Calc.activeTx(s.transactions).filter(t => t.date <= Calc.todayIso());
-    const sum = (type, m) => active.filter(t => t.type === type && (!m || Calc.monthKey(t.date) === m)).reduce((a, t) => a + t.amount, 0);
-    const capital = s.accounts.reduce((a, x) => a + Accounts.balance(x), 0);
-    const inc = sum('income'), exp = sum('expense'), mi = sum('income', cur), me = sum('expense', cur);
+    const today = Calc.todayIso();
+    const active = Calc.activeTx(s.transactions).filter(t => t.date <= today);
+    let inc = 0, exp = 0, mi = 0, me = 0;
+    // یک پیمایش با محاسبهٔ یک‌بارهٔ کلید ماه، به‌جای چهار filter مستقل.
+    for (const t of active) {
+      if (t.type !== 'income' && t.type !== 'expense') continue;
+      const isCurrentMonth = t.date && Calc.monthKey(t.date) === cur;
+      if (t.type === 'income') {
+        inc = Calc.safeAdd(inc, t.amount, 'جمع درآمد داشبورد');
+        if (isCurrentMonth) mi = Calc.safeAdd(mi, t.amount, 'درآمد ماه جاری داشبورد');
+      } else {
+        exp = Calc.safeAdd(exp, t.amount, 'جمع هزینه داشبورد');
+        if (isCurrentMonth) me = Calc.safeAdd(me, t.amount, 'هزینه ماه جاری داشبورد');
+      }
+    }
+    const capital = Calc.safeSum(s.accounts, x => Accounts.balance(x), 'جمع موجودی داشبورد');
     const k = Inst.summary();
-    const realizedProfit = s.contracts.reduce((a, c) => a + Inst.realized(c), 0);
-    return { ...k, nw: Capital.summary(), capital, inc, exp, net: inc - exp, mi, me, mnet: mi - me, realizedProfit };
+    const realizedProfit = Calc.safeSum(s.contracts, c => Inst.realized(c), 'جمع سود تحقق‌یافته');
+    return { ...k, nw: Capital.summary(), capital, inc, exp, net: Calc.safeSubtract(inc, exp, 'خالص درآمد داشبورد'), mi, me, mnet: Calc.safeSubtract(mi, me, 'خالص ماهانه داشبورد'), realizedProfit };
   }
   function monthly(n) {
     const today = Calc.todayIso();
@@ -20,8 +32,8 @@ const Dash = (() => {
       const k = Calc.monthKey(t.date);
       let row = byMonth.get(k);
       if (!row) { row = { k, i: 0, e: 0 }; byMonth.set(k, row); }
-      if (t.type === 'income') row.i += t.amount;
-      else if (t.type === 'expense') row.e += t.amount;
+      if (t.type === 'income') row.i = Calc.safeAdd(row.i, t.amount, 'درآمد ماهانه');
+      else if (t.type === 'expense') row.e = Calc.safeAdd(row.e, t.amount, 'هزینه ماهانه');
     }
     return [...byMonth.keys()].sort().slice(-n).map(k => byMonth.get(k));
   }
@@ -36,10 +48,10 @@ const Dash = (() => {
       const t = active[idx];
       if (t.date > today || (t.type !== 'income' && t.type !== 'expense')) continue;
       const k = Calc.monthKey(t.date);
-      if (k === cur) c[t.type === 'income' ? 'i' : 'e'] += t.amount;
-      else if (k === prev) p[t.type === 'income' ? 'i' : 'e'] += t.amount;
+      if (k === cur) { const key = t.type === 'income' ? 'i' : 'e'; c[key] = Calc.safeAdd(c[key], t.amount, 'مقایسه ماه جاری'); }
+      else if (k === prev) { const key = t.type === 'income' ? 'i' : 'e'; p[key] = Calc.safeAdd(p[key], t.amount, 'مقایسه ماه قبل'); }
     }
-    return { cur: { ...c, n: c.i - c.e }, prev: { ...p, n: p.i - p.e }, prevKey: prev };
+    return { cur: { ...c, n: Calc.safeSubtract(c.i, c.e, 'خالص ماه جاری') }, prev: { ...p, n: Calc.safeSubtract(p.i, p.e, 'خالص ماه قبل') }, prevKey: prev };
   }
   return { stats, monthly, compare };
 })();

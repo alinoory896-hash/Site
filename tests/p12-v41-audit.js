@@ -99,8 +99,8 @@ function makeSandbox() {
     assert.strictEqual(await sb.Backup.verifyChecksumAsync(tampered), false);
   });
 
-  await test('V41-7: sw.js نسخه v51 است و همه جداول اصلی views.js دارای thead/tbody هستند', () => {
-    assert.match(read('sw.js'), /CACHE_PREFIX \+ 'v51'/);
+  await test('V41-7: sw.js نسخه v65.1 است و همه جداول اصلی views.js دارای thead/tbody هستند', () => {
+    assert.match(read('sw.js'), /CACHE_PREFIX \+ 'v65.1'/);
     const views = read('js/views.js');
     assert.match(views, /<table><thead>/);
     assert.match(views, /<\/tbody><\/table>/);
@@ -121,5 +121,5 @@ function makeSandbox() {
     assert.strictEqual(cmp.cur.n, 1800);
   });
 
-  console.log(`\nنتیجه P12 (v51 audit): ${ok} موفق، 0 ناموفق`);
+  console.log(`\nنتیجه P12 (v65 audit): ${ok} موفق، 0 ناموفق`);
 })().catch(e => { console.error(e); process.exit(1); });

@@ -25,22 +25,45 @@ const Savings = (() => {
   const topup = (id, amount, accountId, date) => DB.commitWithLock(s => {
     pos(amount); past(date);
     const g = goal(s, id);
-    if (!Number.isSafeInteger(g.saved + amount)) throw new Error('مجموع از سقف مجاز بیشتر است');
+    if (g.archived) throw new Error('این هدف آرشیو شده است؛ ابتدا آن را بازیابی کنید');
+    Calc.safeAdd(g.saved, amount, 'مجموع پس‌انداز');
     move(s, 'withdraw', 'افزودن به پس‌انداز', g, amount, accountId, date);
-    g.saved += amount;
+    g.saved = Calc.safeAdd(g.saved, amount, 'مجموع پس‌انداز');
     DB.pushAudit(s, 'goal_topup', g.title + ' +' + amount);
   });
   const withdraw = (id, amount, accountId, date) => DB.commitWithLock(s => {
     pos(amount); past(date);
     const g = goal(s, id);
+    if (g.archived) throw new Error('این هدف آرشیو شده است؛ ابتدا آن را بازیابی کنید');
     if (amount > g.saved) throw new Error('مبلغ برداشت نمی‌تواند بیشتر از موجودی فعلی پس‌انداز باشد');
     move(s, 'deposit', 'برداشت از پس‌انداز', g, amount, accountId, date);
-    g.saved -= amount;
+    g.saved = Calc.safeSubtract(g.saved, amount, 'برداشت از پس‌انداز');
     DB.pushAudit(s, 'goal_withdraw', g.title + ' -' + amount);
+  });
+  const archiveGoal = id => DB.commitWithLock(s => {
+    const g = goal(s, id);
+    if (g.archived) return;
+    g.archived = true;
+    g.archivedAt = Calc.todayIso();
+    DB.pushAudit(s, 'goal_archive', g.title);
+  });
+  const unarchiveGoal = id => DB.commitWithLock(s => {
+    const g = goal(s, id);
+    if (!g.archived) return;
+    g.archived = false;
+    delete g.archivedAt;
+    DB.pushAudit(s, 'goal_unarchive', g.title);
   });
   const removeGoal = id => DB.commitWithLock(s => {
     const g = goal(s, id);
     if (g.saved > 0) throw new Error('ابتدا موجودی این هدف را به حساب برداشت کنید');
+    for (const t of (s.transactions || [])) {
+      if (t && t.goalOf === id) {
+        t.deletedGoalId = id;
+        t.deletedGoalTitle = g.title;
+        delete t.goalOf;
+      }
+    }
     s.goals = s.goals.filter(x => x.id !== id);
     DB.pushAudit(s, 'goal_del', g.title);
   });
@@ -85,13 +108,15 @@ const Savings = (() => {
     pos(target); Object.assign(goal(s, id), { title, target }); DB.pushAudit(s, 'goal_update', title);
   });
   const voidTx = txId => DB.commitWithLock(s => {
-    const t = s.transactions.find(x => x.id === txId && x.goalOf && !x.voidedAt);
+    const anyTx = s.transactions.find(x => x.id === txId && !x.voidedAt);
+    if (anyTx && anyTx.deletedGoalId) throw new Error('هدف این تراکنش حذف شده است و امکان ابطال آن وجود ندارد');
+    const t = anyTx && anyTx.goalOf ? anyTx : null;
     if (!t) throw new Error('تراکنش پس‌انداز یافت نشد');
-    const g = goal(s, t.goalOf), saved = g.saved + (t.type === 'withdraw' ? -t.amount : t.amount);
+    const g = goal(s, t.goalOf), saved = Calc.safeAdd(g.saved, (t.type === 'withdraw' ? -t.amount : t.amount), 'موجودی هدف پس‌انداز');
     if (saved < 0) throw new Error('موجودی هدف برای ابطال کافی نیست؛ ابتدا برداشت‌های بعدی را ابطال کنید');
     g.saved = saved; t.voidedAt = Calc.todayIso(); t.voidReason = 'ابطال توسط کاربر';
     DB.pushAudit(s, 'goal_void', g.title + ' ' + t.amount);
   });
 
-  return { addGoal, topup, withdraw, removeGoal, nextDate, addRecurring, record, removeRecurring, updateRecurring, updateGoal, voidTx };
+  return { addGoal, topup, withdraw, archiveGoal, unarchiveGoal, removeGoal, nextDate, addRecurring, record, removeRecurring, updateRecurring, updateGoal, voidTx };
 })();

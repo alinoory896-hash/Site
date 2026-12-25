@@ -1,8 +1,8 @@
 /* مطالبات (recv) و بدهی‌ها (pay)؛ وصول/پرداخت اصل، درآمد یا هزینه نیست */
 const Debts = (() => {
-  const paid = (d, asOf = Calc.todayIso()) => (d.payments || []).filter(p => p && !p.voidedAt && (!p.date || p.date <= asOf)).reduce((a, p) => a + p.amount, 0);
-  const totalPaid = d => (d.payments || []).filter(p => p && !p.voidedAt).reduce((a, p) => a + p.amount, 0);
-  const rem = d => d.total - paid(d);
+  const paid = (d, asOf = Calc.todayIso()) => Calc.safeSum((d.payments || []).filter(p => p && !p.voidedAt && (!p.date || p.date <= asOf)), p => p.amount, 'جمع پرداخت‌های بدهی/مطالبه');
+  const totalPaid = d => Calc.safeSum((d.payments || []).filter(p => p && !p.voidedAt), p => p.amount, 'جمع کل پرداخت‌های بدهی/مطالبه');
+  const rem = d => Calc.safeSubtract(d.total, paid(d), 'مانده بدهی/مطالبه');
   const status = d => rem(d) === 0 ? (d.kind === 'recv' ? 'وصول شده' : 'پرداخت شده') : d.due && d.due < Calc.todayIso() ? 'سررسید گذشته' : paid(d) > 0 ? 'پرداخت/وصول جزئی' : (d.kind === 'recv' ? 'وصول نشده' : 'پرداخت نشده');
   const all = k => DB.get().debts.filter(d => !k || d.kind === k);
 
@@ -110,7 +110,7 @@ const Debts = (() => {
     if (d) pushAudit(s, 'debt.remove', `${d.kind} | ${d.party} | ${d.total}`);
   });
 
-  const remaining = k => all(k).reduce((a, d) => a + rem(d), 0);
+  const remaining = k => Calc.safeSum(all(k), d => rem(d), 'جمع مانده بدهی‌ها و مطالبات');
   const alerts = days => {
     const cfgDays = days == null ? (DB.get().settings.alertDays == null ? 7 : DB.get().settings.alertDays) : days;
     const t = Calc.todayIso(), lim = Calc.addDays(t, cfgDays);
