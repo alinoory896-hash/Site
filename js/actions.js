@@ -41,6 +41,8 @@ async function wipe() {
 /* ===== نگاشت صریح رویدادها (جایگزین کامل handlerهای قدیمی و window.*) (P2-7) ===== */
 const ACTIONS = {
   'go': (el, e) => { e.preventDefault(); go(el.dataset.id); },
+  'dash-range': el => { Dash.setRange(el.dataset.range); render(); },
+  'dash-refresh': () => { render(); toast('داشبورد به‌روزرسانی شد'); },
   'quick-menu': () => quickMenu(),
   'clear-err-log': () => { try { localStorage.removeItem(ERR_LOG_KEY); } catch (err) { console.warn('err-log clear failed:', err); } toast('گزارش خطا پاک شد'); render(); },
   'add-amt-chip': el => {
@@ -56,14 +58,7 @@ const ACTIONS = {
   },
   'toggle-hc': () => {
     const next = getTheme() === 'hc' ? 'light' : 'hc';
-    try { localStorage.setItem(THEME_KEY, next); } catch (err) { console.warn('theme save failed:', err); }
-    try {
-      const info = DB.recoveryInfo ? DB.recoveryInfo() : {};
-      if (!info.writeLocked && !info.storageUnavailable) {
-        Promise.resolve(DB.commitWithLock(st => { st.settings.theme = next; })).catch(err => console.warn('theme persist failed:', err));
-      }
-    } catch (err) { console.warn('theme sync failed:', err); }
-    applyTheme(next);
+    setThemePreference(next);
     toast(next === 'hc' ? 'حالت کنتراست بالا فعال شد' : 'حالت کنتراست بالا غیرفعال شد');
     render();
   },

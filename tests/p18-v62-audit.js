@@ -12,11 +12,15 @@ function test(name, fn) {
   catch (e) { fail++; console.error('✗', name, '—', e.message); }
 }
 
-test('database.js متد flushIDB و هشدارهای rollback در Vault را دارد', () => {
+test('database.js flushIDB و rollback تأییدشده و fail-closed در Vault را دارد', () => {
   const db = read('js/database.js');
+  const boot = read('js/boot.js');
   assert.ok(db.includes('flushIDB:'));
-  assert.ok(db.includes('Vault enable rollback error:'));
-  assert.ok(db.includes('Vault disable rollback error:'));
+  assert.ok(db.includes('function withVaultLock(fn)'));
+  assert.ok(db.includes('async function secureVaultMirrors('));
+  assert.ok(db.includes('fatal.rollbackFailed = true;'));
+  assert.ok(boot.includes('DB.lockForVaultIntegrity('));
+  assert.ok(boot.includes('await DB.secureVaultMirrors(keys)'));
 });
 
 test('views.js بنر یادآوری پشتیبان‌گیری ۱۴ روزه و دکمه چاپ/ذخیره PDF را دارد', () => {
@@ -26,9 +30,9 @@ test('views.js بنر یادآوری پشتیبان‌گیری ۱۴ روزه و 
   assert.ok(views.includes('data-action="print"'));
 });
 
-test('نسخه sw.js برابر v65.1 و package.json برابر 65.1.0 است', () => {
-  assert.ok(read('sw.js').includes("CACHE_PREFIX + 'v65.1'"));
-  assert.ok(read('package.json').includes('"version": "65.1.0"'));
+test('نسخه sw.js برابر v65.2.2 و package.json برابر 65.2.2 است', () => {
+  assert.ok(read('sw.js').includes("CACHE_PREFIX + 'v65.2.2'"));
+  assert.ok(read('package.json').includes('"version": "65.2.2"'));
 });
 
 console.log(`\nنتیجه p18-v65-audit: ${pass} موفق، ${fail} ناموفق`);

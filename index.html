@@ -3,18 +3,19 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" id="themeColorMeta" content="#FAF8FF">
+<meta name="theme-color" id="themeColorMeta" content="#F7F8FC">
 <meta name="description" content="مدیریت سرمایه | نرم‌افزار مدیریت مالی شخصی و کسب‌وکار با تقویم شمسی، اقساط، بدهی‌ها و گزارش‌ها — کاملاً آفلاین">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self' data:; img-src 'self' data:; connect-src 'self'; base-uri 'self'; form-action 'self'; object-src 'none';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none';">
 <title>Capital Manager | مدیریت سرمایه</title>
 <link rel="manifest" href="manifest.json">
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
 <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
 <link rel="stylesheet" href="css/fonts.css">
 <link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/material3.css">
 </head>
 <body>
 <a class="skip-link" href="#view">پرش به محتوای اصلی</a>
@@ -24,13 +25,13 @@
     <p>برای استفاده از «مدیریت سرمایه» باید جاوااسکریپت مرورگر خود را فعال کنید.</p>
   </div>
 </noscript>
-<aside id="side">
+<aside id="side" aria-label="ناوبری اصلی">
   <div class="brand"><span class="logo" aria-hidden="true"></span><div><div class="brand-name" id="appName"></div><small>Capital Manager</small></div></div>
   <nav id="nav" role="navigation" aria-label="منوی اصلی"></nav>
 </aside>
 <div id="scrim" role="presentation"></div>
 <main>
-  <header>
+  <header aria-label="نوار ابزار برنامه">
     <div class="sbox"><span class="si" aria-hidden="true"></span><input id="search" placeholder="جستجو…" aria-label="جستجوی سراسری" autocomplete="off"><button type="button" class="search-clear" id="searchClear" aria-label="پاک کردن جستجو" hidden>×</button></div>
     <button type="button" class="ib" id="bell" title="اعلان‌ها" aria-label="اعلان‌ها"></button>
     <button type="button" class="ib" id="privacyBtn" title="مخفی‌سازی مبالغ" aria-label="مخفی‌سازی یا نمایش مبالغ" aria-pressed="false"></button>
@@ -39,7 +40,7 @@
   <section id="view" aria-label="محتوای صفحه"></section>
 </main>
 <nav id="tabs" role="navigation" aria-label="ناوبری موبایل"></nav>
-<button type="button" id="fab" aria-label="دسترسی سریع"></button>
+<button type="button" id="fab" aria-label="دسترسی سریع" title="دسترسی سریع" aria-haspopup="dialog"></button>
 <div id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
 <script src="js/calculations.js" defer></script>
 <script src="js/storage-idb.js" defer></script>

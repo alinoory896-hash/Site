@@ -99,8 +99,8 @@ function makeSandbox() {
     assert.strictEqual(await sb.Backup.verifyChecksumAsync(tampered), false);
   });
 
-  await test('V41-7: sw.js نسخه v65.1 است و همه جداول اصلی views.js دارای thead/tbody هستند', () => {
-    assert.match(read('sw.js'), /CACHE_PREFIX \+ 'v65.1'/);
+  await test('V41-7: sw.js نسخه v65.2.2 است و همه جداول اصلی views.js دارای thead/tbody هستند', () => {
+    assert.match(read('sw.js'), /CACHE_PREFIX \+ 'v65.2.2'/);
     const views = read('js/views.js');
     assert.match(views, /<table><thead>/);
     assert.match(views, /<\/tbody><\/table>/);
@@ -119,6 +119,29 @@ function makeSandbox() {
     assert.strictEqual(m.at(-1).e, 1200);
     const cmp = sb.Dash.compare();
     assert.strictEqual(cmp.cur.n, 1800);
+  });
+
+  await test('DASH-01: بازه‌های ۳/۶/۱۲ ماهه با کلید ماه شمسی و ماه‌های بدون تراکنش', () => {
+    const sb = makeSandbox();
+    sb.Accounts.add('بانک', 'bank', 100000);
+    const acc = sb.DB.get().accounts[0].id, today = sb.Calc.todayIso();
+    sb.Tx.add({ type: 'expense', title: 'خرید', amount: 2500, date: today, accountId: acc, category: 'خوراک' });
+    assert.strictEqual(sb.Dash.monthly(3).length, 3);
+    assert.strictEqual(sb.Dash.monthly(6).length, 6);
+    assert.strictEqual(sb.Dash.monthly(12).length, 12);
+    assert.strictEqual(sb.Dash.monthly(6).at(-1).e, 2500);
+    assert.strictEqual(sb.Dash.categorySpend(1)[0].label, 'خوراک');
+  });
+
+  await test('DASH-02: تعهدات آینده از مدل اقساط و بدهی استخراج می‌شوند و با تراکنش نقدی دوباره‌شماری نمی‌شوند', () => {
+    const sb = makeSandbox();
+    sb.Accounts.add('بانک', 'bank', 100000);
+    const due = sb.Calc.addDays(sb.Calc.todayIso(), 4);
+    sb.Inst.create({ title: 'قرارداد پرداختی', party: 'طرف', direction: 'pay', total: 12000, prepay: 0, count: 1, amount: 12000, startDate: sb.Calc.todayIso(), firstDue: due, period: 'monthly' });
+    sb.Debts.add('pay', 'بدهی جداگانه', 5000, due, '');
+    const list = sb.Dash.commitments(7);
+    assert.strictEqual(list.length, 2);
+    assert.strictEqual(list.reduce((a, x) => a + x.amount, 0), 17000);
   });
 
   console.log(`\nنتیجه P12 (v65 audit): ${ok} موفق، 0 ناموفق`);

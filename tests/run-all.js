@@ -24,7 +24,9 @@ const suites = [
   'p20-v64-tags.js',
   'p21-v65-audit.js',
   'p22-v66-hardening.js',
-  'p23-idb-transaction.js'
+  'p23-idb-transaction.js',
+  'p24-material3.js',
+  'p25-v652-hardening.js'
 ];
 
 let failed = 0;

@@ -82,6 +82,62 @@ const IDBStore = (() => {
     })).catch(() => false);
   }
 
+  /* فهرست کلیدها برای ممیزی داده‌های حساس و مهاجرت Vault. */
+  function keys() {
+    if (!isSupported()) return Promise.resolve([]);
+    return open().then(db => new Promise((resolve, reject) => {
+      let tx;
+      try {
+        tx = db.transaction(STORE_NAME, 'readonly');
+        const store = tx.objectStore(STORE_NAME);
+        if (typeof store.getAllKeys === 'function') {
+          const req = store.getAllKeys();
+          let result = [];
+          req.onsuccess = () => { result = Array.from(req.result || []); };
+          req.onerror = () => reject(req.error || new Error('خطا در فهرست کلیدهای IndexedDB'));
+          tx.oncomplete = () => resolve(result);
+        } else {
+          const result = [];
+          const req = store.openKeyCursor();
+          req.onsuccess = () => {
+            const cursor = req.result;
+            if (cursor) { result.push(cursor.key); cursor.continue(); }
+          };
+          req.onerror = () => reject(req.error || new Error('خطا در فهرست کلیدهای IndexedDB'));
+          tx.oncomplete = () => resolve(result);
+        }
+        tx.onerror = () => reject(tx.error || new Error('خطا در تراکنش فهرست IndexedDB'));
+        tx.onabort = () => reject(tx.error || new Error('فهرست کلیدهای IndexedDB لغو شد'));
+      } catch (e) { reject(e); }
+    }));
+  }
+
+  /* جایگزینی و حذف گروهی در یک تراکنش؛ برای مهاجرت امنیتی partial write مجاز نیست. */
+  function replaceMany(entries = [], removeKeys = []) {
+    if (!isSupported()) return Promise.reject(new Error('IndexedDB برای جایگزینی گروهی در دسترس نیست'));
+    if (!Array.isArray(entries) || !Array.isArray(removeKeys)) return Promise.reject(new TypeError('ساختار ورودی replaceMany نامعتبر است'));
+    const normalized = entries.map(entry => {
+      if (!entry || !Object.prototype.hasOwnProperty.call(entry, 'key') || !Object.prototype.hasOwnProperty.call(entry, 'value')) {
+        throw new TypeError('هر ورودی replaceMany باید key و value داشته باشد');
+      }
+      return { key: entry.key, value: entry.value };
+    });
+    const putKeys = new Set(normalized.map(entry => entry.key));
+    const deletes = [...new Set(removeKeys)].filter(key => !putKeys.has(key));
+    return open().then(db => new Promise((resolve, reject) => {
+      let tx;
+      try {
+        tx = db.transaction(STORE_NAME, 'readwrite');
+        const store = tx.objectStore(STORE_NAME);
+        deletes.forEach(key => store.delete(key));
+        normalized.forEach(entry => store.put(entry.value, entry.key));
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => reject(tx.error || new Error('خطا در جایگزینی گروهی IndexedDB'));
+        tx.onabort = () => reject(tx.error || new Error('جایگزینی گروهی IndexedDB لغو شد'));
+      } catch (e) { try { if (tx) tx.abort(); } catch (_) {} reject(e); }
+    }));
+  }
+
   async function estimate() {
     try {
       if (typeof navigator !== 'undefined' && navigator.storage && typeof navigator.storage.estimate === 'function') {
@@ -146,5 +202,5 @@ const IDBStore = (() => {
 
   function resetForTests() { openPromise = null; }
 
-  return { DB_NAME, DB_VERSION, STORE_NAME, isSupported, mode, open, get, set, putWithRev, remove, estimate, resetForTests };
+  return { DB_NAME, DB_VERSION, STORE_NAME, isSupported, mode, open, get, set, putWithRev, remove, keys, replaceMany, estimate, resetForTests };
 })();

@@ -81,7 +81,7 @@ test('سند نقشه راه معماری و نصب axe-core در CI موجود 
 });
 
 test('نسخه sw.js برابر v65 است', () => {
-  assert.ok(read('sw.js').includes("CACHE_PREFIX + 'v65.1'"));
+  assert.ok(read('sw.js').includes("CACHE_PREFIX + 'v65.2.2'"));
 });
 
 console.log(`\nنتیجه p15-v65-audit: ${pass} موفق، ${fail} ناموفق`);

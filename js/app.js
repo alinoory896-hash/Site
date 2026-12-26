@@ -27,34 +27,38 @@ function themePref() {
   try { return localStorage.getItem(THEME_KEY); } catch (_) { return null; }
 }
 function getTheme() {
-  if (themePref() === 'system') return darkQuery && darkQuery.matches ? 'dark' : 'light';
-  try {
-    const saved = localStorage.getItem(THEME_KEY);
-    if (saved === 'dark' || saved === 'light' || saved === 'hc') return saved;
-  } catch (err) { console.warn('theme read error:', err); }
+  const saved = themePref();
+  if (saved === 'system') return darkQuery && darkQuery.matches ? 'dark' : 'light';
+  if (saved === 'dark' || saved === 'light' || saved === 'hc') return saved;
+  // مهاجرت یک‌باره از settings.theme نسخه‌های قدیمی؛ پس از آن THEME_KEY تنها مرجع تم است.
   const legacy = DB.get().settings.theme;
-  return legacy === 'dark' ? 'dark' : 'light';
+  const migrated = legacy === 'dark' || legacy === 'hc' ? legacy : 'light';
+  try { localStorage.setItem(THEME_KEY, migrated); } catch (err) { console.warn('theme preference migration failed:', err); }
+  return migrated;
+}
+function setThemePreference(choice) {
+  if (!['light', 'dark', 'hc', 'system'].includes(choice)) throw new Error('ترجیح ظاهری نامعتبر است');
+  try { localStorage.setItem(THEME_KEY, choice); }
+  catch (err) { throw new Error('ذخیره ترجیح ظاهری در این مرورگر ممکن نیست: ' + (err && err.message || err)); }
+  applyTheme(getTheme());
 }
 function applyTheme(t) {
   const theme = t === 'hc' ? 'hc' : t === 'dark' ? 'dark' : 'light';
   document.documentElement.dataset.theme = theme;
   const tb = document.getElementById('themeBtn');
-  if (tb) tb.innerHTML = UI.icon(theme === 'dark' || theme === 'hc' ? 'sun' : 'moon', 20);
+  if (tb) {
+    tb.innerHTML = UI.icon(theme === 'dark' || theme === 'hc' ? 'sun' : 'moon', 20);
+    const mode = themePref() === 'system' ? 'هماهنگ با سیستم' : theme === 'dark' ? 'تیره' : theme === 'hc' ? 'کنتراست بالا' : 'روشن';
+    tb.title = `قالب فعلی: ${mode}؛ برای تغییر کلیک کنید`;
+    tb.setAttribute('aria-label', tb.title);
+  }
   const meta = document.getElementById('themeColorMeta');
-  if (meta) meta.setAttribute('content', theme === 'hc' ? '#000000' : theme === 'dark' ? '#121318' : '#FAF8FF');
+  if (meta) meta.setAttribute('content', theme === 'hc' ? '#000000' : theme === 'dark' ? '#111318' : '#F7F8FC');
 }
 function toggleTheme() {
   const pref = themePref() || getTheme();
   const choice = pref === 'light' ? 'dark' : pref === 'dark' ? 'system' : 'light';
-  try { localStorage.setItem(THEME_KEY, choice); } catch (_) {}
-  const next = getTheme();
-  try {
-    const info = DB.recoveryInfo ? DB.recoveryInfo() : {};
-    if (!info.writeLocked && !info.storageUnavailable) {
-      Promise.resolve(DB.commitWithLock(st => { st.settings.theme = next; })).catch(() => {});
-    }
-  } catch (_) {}
-  applyTheme(next);
+  setThemePreference(choice);
   if (UI.toast) UI.toast('قالب: ' + { light: 'روشن', dark: 'تیره', system: 'هماهنگ با سیستم' }[choice]);
 }
 if (darkQuery && darkQuery.addEventListener) darkQuery.addEventListener('change', () => { if (themePref() === 'system') applyTheme(getTheme()); });
@@ -198,12 +202,12 @@ const accList = () => Accounts.active().map(a => [a.id, a.name]);
 const jNow = () => Calc.isoToJ(Calc.todayIso());
 
 function nav() {
-  const ic = { dashboard: 'home', transactions: 'swap', debts: 'users', installments: 'card', capital: 'trend', calendar: 'calendar', notifications: 'bell', reports: 'chart', accounts: 'wallet', settings: 'settings' };
+  const ic = { dashboard: 'dashboard', transactions: 'receipt', debts: 'handshake', installments: 'payments', capital: 'account_balance', calendar: 'event', notifications: 'bell', reports: 'analytics', accounts: 'wallet', settings: 'settings' };
   $('#nav').innerHTML = Object.entries(PAGES).map(([k, v]) => `<a class="${k === page ? 'on' : ''}" href="#${k}"${k === page ? ' aria-current="page"' : ''} data-action="go" data-id="${k}">${UI.icon(ic[k], 20)}${v}</a>`).join('');
   $('#appName').textContent = 'مدیریت سرمایه';
   document.title = APP_NAME;
-  $('#tabs').innerHTML = [['dashboard', 'home', 'داشبورد'], ['transactions', 'swap', 'تراکنش'], ['gap'], ['installments', 'card', 'اقساط'], ['menu', 'menu', 'منو']]
-    .map(t => t[0] === 'gap' ? '<span class="gap"></span>' : `<a class="${t[0] === page ? 'on' : ''}" href="${t[0] === 'menu' ? '#' : ('#' + t[0])}"${t[0] === page ? ' aria-current="page"' : ''} data-action="${t[0] === 'menu' ? 'menu' : 'go'}" data-id="${t[0]}">${UI.icon(t[1], 22)}<span>${t[2]}</span></a>`).join('');
+  $('#tabs').innerHTML = [['dashboard', 'dashboard', 'داشبورد'], ['transactions', 'receipt', 'تراکنش'], ['gap'], ['installments', 'payments', 'اقساط'], ['menu', 'menu', 'منو']]
+    .map(t => t[0] === 'gap' ? '<span class="gap"></span>' : `<a class="${t[0] === page || (t[0] === 'menu' && !['dashboard', 'transactions', 'installments'].includes(page)) ? 'on' : ''}" href="${t[0] === 'menu' ? '#' : ('#' + t[0])}"${t[0] === page ? ' aria-current="page"' : ''} data-action="${t[0] === 'menu' ? 'menu' : 'go'}" data-id="${t[0]}">${UI.icon(t[1], 22)}<span>${t[2]}</span></a>`).join('');
 }
 
 /* P3-3: pushState برای تغییر صفحه و حفظ تاریخچه مرورگر */

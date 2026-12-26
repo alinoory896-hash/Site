@@ -59,7 +59,7 @@ check('Single [data-theme=hc] token block', (css.match(/\[data-theme=hc\]\{/g) |
 // 5. Version sync between package.json and sw.js
 const pkg = JSON.parse(read('package.json'));
 const sw = read('sw.js');
-const releaseCache = 'v' + String(pkg.version).split('.').slice(0, 2).join('.');
+const releaseCache = 'v' + String(pkg.version);
 check('sw.js cache version matches package.json', sw.includes(`'${releaseCache}'`), `expected ${releaseCache}`);
 
 if (failures.length > 0) {

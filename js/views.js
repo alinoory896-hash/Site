@@ -10,7 +10,7 @@ function monthlyBarSvg(m) {
     const eh = Math.max(2, Math.round((x.e / mx) * barArea));
     return `<rect x="${(cx - bw - 1).toFixed(1)}" y="${(h - padB - ih).toFixed(1)}" width="${bw.toFixed(1)}" height="${ih}" rx="4" fill="var(--ok)"><title>درآمد ${esc(x.k)}: ${Calc.fmt(x.i)}</title></rect>` +
       `<rect x="${(cx + 1).toFixed(1)}" y="${(h - padB - eh).toFixed(1)}" width="${bw.toFixed(1)}" height="${eh}" rx="4" fill="var(--bad)"><title>هزینه ${esc(x.k)}: ${Calc.fmt(x.e)}</title></rect>` +
-      `<text x="${cx.toFixed(1)}" y="${h - 6}" font-size="10" text-anchor="middle" fill="var(--mut)">${esc(x.k)}</text>`;
+      `<text x="${cx.toFixed(1)}" y="${h - 6}" font-size="10" text-anchor="middle" fill="var(--mut)">${esc(x.k.slice(2))}</text>`;
   }).join('');
   return `<svg class="bar-svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="نمودار درآمد و هزینه ماهانه">${bars}</svg>`;
 }
@@ -169,44 +169,36 @@ function dashboard() {
         <div class="onboard-step"><b>۲. ثبت سرمایه یا تراکنش</b><small>درآمد، هزینه یا موجودی اولیه را ثبت کنید.</small></div>
         <div class="onboard-step"><b>۳. پشتیبان‌گیری منظم</b><small>از بخش تنظیمات هر زمان خروجی پشتیبان JSON یا رمزگذاری‌شده بگیرید.</small></div>
       </div>
-      <div class="modal-actions">
-        <button type="button" class="p" data-action="go" data-id="accounts">ساخت اولین حساب</button>
-      </div>
+      <div class="modal-actions"><button type="button" class="p" data-action="go" data-id="accounts">ساخت اولین حساب</button></div>
     </div>`;
   }
-  const s = Dash.stats(), m = Dash.monthly(6), c = Dash.compare();
-  const ch = c.prev.n ? Math.round((c.cur.n - c.prev.n) * 100 / Math.abs(c.prev.n)) : null;
-  const kpi = (ic, tone, l, v, cls = '') => `<div class="kpi"><span class="chip ${tone}">${UI.icon(ic, 20)}</span><small>${l}</small><b class="${cls}">${v}</b></div>`;
-  const row = r => `<div>${esc(r.c.title)} - قسط ${r.i.n} - ${Calc.isoToJ(r.i.due)} - ${money(Inst.rem(r.i))}</div>`;
-  return backupReminderBanner() + `<div class="hero"><small>مجموع موجودی حساب‌ها (نقد)</small><div class="big">${money(s.capital)}</div>
-  <small>ارزش خالص کل (نقد + اهداف پس‌انداز + دارایی‌های غیرنقدی + مطالبات − بدهی‌ها): <b>${money(s.nw.netWorth)}</b></small><br>
-  ${ch === null ? '' : `<small>سود این ماه ${money(Math.abs(c.cur.n - c.prev.n))} ${c.cur.n >= c.prev.n ? 'بیشتر' : 'کمتر'} از ماه قبل است</small>`}
-  <div class="mini"><div><small>درآمد ماه</small><b>${money(s.mi)}</b></div><div><small>هزینه ماه</small><b>${money(s.me)}</b></div><div><small>سود/زیان عملیاتی ماه</small><b>${money(s.mnet)}</b></div></div></div>
-  ${s.overdue.length ? `<div class="card al-bad"><b>هشدار: اقساط عقب‌افتاده</b>${s.overdue.map(row).join('')}</div>` : ''}
-  ${s.soon.length ? `<div class="card al-info"><b>سررسیدهای نزدیک</b>${s.soon.map(row).join('')}</div>` : ''}
+  const s = Dash.stats(), range = Dash.getRange(), m = Dash.monthly(range), c = Dash.compare();
+  const unit = esc(DB.get().settings.unit || 'تومان');
+  const row = r => `<div class="dash-due-row"><span><b>${esc(r.c.title)}</b><small>قسط ${r.i.n} · ${Calc.isoToJ(r.i.due)}</small></span><b>${money(Inst.rem(r.i))}</b></div>`;
+  const kpi = (ic, tone, l, v, sub = '') => `<div class="kpi dash-kpi"><span class="chip ${tone}">${UI.icon(ic, 20)}</span><small>${l}</small><b>${v}</b>${sub ? `<span class="dash-kpi-sub">${sub}</span>` : ''}</div>`;
+  const commitments = Dash.commitments(30), commitmentTotal = Calc.safeSum(commitments, x => x.amount, 'جمع تعهدات داشبورد');
+  const projectedCash = Calc.safeSubtract(s.capital, commitmentTotal, 'برآورد نقد پس از تعهدات');
+  const savingsRate = s.mi > 0 ? Math.round((s.mnet / s.mi) * 100) : null;
+  const accounts = DB.get().accounts.filter(a => !a.archived).map(a => ({ name: a.name, balance: Accounts.balance(a) })).sort((a,b) => b.balance-a.balance).slice(0,4);
+  const insights = Dash.insights();
+  const trend = c.prev.n === 0 ? 'مبنای مقایسه ماه قبل صفر است' : `${Math.abs(Math.round((c.cur.n-c.prev.n)*100/Math.abs(c.prev.n)))}٪ ${c.cur.n >= c.prev.n ? 'بالاتر' : 'پایین‌تر'} از ماه قبل`;
+  return backupReminderBanner() + `
+  <section class="dash-welcome"><div><span class="dash-eyebrow">نمای کلی وضعیت مالی</span><h2>خلاصه سرمایه شما</h2><p>تصویر روشن‌تری از جریان پول، دارایی‌ها و تعهدات پیش رو داشته باشید.</p></div><button type="button" class="dash-refresh" data-action="dash-refresh" aria-label="به‌روزرسانی داشبورد">${UI.icon('trend',18)} به‌روزرسانی</button></section>
+  <section class="dash-hero-grid">
+    <div class="hero dash-main-balance"><div class="dash-balance-head"><small>موجودی نقد تمام حساب‌ها</small><span class="dash-live-dot">محاسبه‌شده از دفتر مالی</span></div><div class="big">${money(s.capital)}</div><div class="dash-networth"><span>ارزش خالص کل</span><b>${money(s.nw.netWorth)}</b></div><div class="dash-mini-grid"><div><small>درآمد این ماه</small><b>${money(s.mi)}</b></div><div><small>هزینه این ماه</small><b>${money(s.me)}</b></div><div><small>خالص عملیاتی</small><b class="${s.mnet >= 0 ? 'pos' : 'neg'}">${money(s.mnet)}</b></div></div></div>
+    <div class="dash-side-kpis">${kpi('wallet','ok','دارایی نقدی',money(s.nw.cash))}${kpi('account_balance','g','دارایی غیرنقدی',money(s.nw.assets))}${kpi('users','ok','مطالبات باز',money(s.nw.recv))}${kpi('card','bad','بدهی و اقساط پرداختنی',money(s.nw.liab))}</div>
+  </section>
+  <section class="dash-kpi-grid">${kpi('arrowDown','ok','درآمد کل ثبت‌شده',money(s.inc))}${kpi('arrowUp','bad','هزینه کل ثبت‌شده',money(s.exp))}${kpi('trend',s.net >= 0 ? 'ok' : 'bad','خالص عملیاتی کل',money(s.net))}${kpi('bell',s.overdue.length ? 'bad' : 'ok','اقساط معوق',String(s.overdue.length),s.overdue.length ? 'نیازمند پیگیری' : 'بدون مورد معوق')}${kpi('trend',savingsRate !== null && savingsRate >= 0 ? 'ok' : 'bad','نرخ پس‌انداز ماه',savingsRate === null ? '—' : savingsRate + '٪','خالص ماه ÷ درآمد ماه')}</section>
+  ${s.overdue.length ? `<div class="card al-bad dash-alert"><b>اقساط عقب‌افتاده</b>${s.overdue.slice(0,4).map(row).join('')}<button type="button" data-action="go" data-id="installments">مشاهده همه اقساط</button></div>` : ''}
   ${debtAlert()}
-  <h2 class="sec">خلاصه مالی</h2>
-  <div class="grid kpi-grid-main">
-    ${kpi('arrowDown', 'ok', 'درآمد کل', money(s.inc), 'pos')}
-    ${kpi('arrowUp', 'bad', 'هزینه کل', money(s.exp), 'neg')}
-    ${kpi('trend', 'g', 'سود عملیاتی (درآمد − هزینه)', money(s.net), s.net >= 0 ? 'pos' : 'neg')}
-    ${kpi('trend', 'ok', 'سود تحقق‌یافته اقساط', money(s.realizedProfit), 'pos')}
-    ${kpi('bell', 'bad', 'اقساط معوق', s.overdue.length, 'neg')}
-    ${kpi('users', 'ok', 'مطالبات باز', money(s.nw.recv))}
-    ${kpi('card', 'bad', 'بدهی‌ها', money(s.nw.liab))}
-  </div>
-  <h2 class="sec">اقساط</h2>
-  <div class="grid">
-    ${kpi('check', 'ok', 'اقساط دریافت‌شده', money(s.paidRecv || 0), 'pos')}
-    ${kpi('check', 'bad', 'اقساط پرداخت‌شده', money(s.paidPay || 0))}
-    ${kpi('clock', 'n', 'مانده دریافتنی', money(s.remRecv || 0))}
-    ${kpi('clock', 'bad', 'مانده پرداختنی', money(s.remPay || 0))}
-    ${kpi('calendar', 'g', 'نزدیک سررسید', s.soon.length)}
-  </div>
-  ${budgetsDashboardCard()}
-  <div class="card"><b>درآمد و هزینه ماهانه</b><div class="mt-8">${monthlyBarSvg(m)}</div><p class="muted-note"><span class="legend-swatch legend-ok"></span> درآمد <span class="legend-swatch legend-bad"></span> هزینه</p></div>
-  ${chartsBlock()}
-  <div class="card"><b>آخرین تراکنش‌ها</b>${txTable(Tx.sorted().slice(0, 8), false)}</div>`;
+  <section class="card dash-chart-card"><div class="dash-section-head"><div><b>روند درآمد و هزینه</b><small>مقایسه جریان عملیاتی در بازه انتخابی</small></div><div class="dash-range" role="group" aria-label="بازه نمودار">${[3,6,12].map(n => `<button type="button" data-action="dash-range" data-range="${n}" class="${range === n ? 'active' : ''}" aria-pressed="${range === n}">${n} ماه</button>`).join('')}</div></div><div class="dash-main-chart">${monthlyBarSvg(m)}</div><div class="dash-legend"><span><i class="legend-swatch legend-ok"></i> درآمد</span><span><i class="legend-swatch legend-bad"></i> هزینه</span></div></section>
+  <section class="charts-grid dash-analytics-grid"><div class="card"><div class="dash-section-head"><b>ترکیب هزینه‌ها</b><small>در ${range} ماه اخیر</small></div>${Charts.donut(Dash.categorySpend(range))}</div><div class="card"><div class="dash-section-head"><b>روند موجودی نقد</b><small>پایان هر ماه</small></div>${Charts.line(Charts.capitalSeries(range))}</div></section>
+  <section class="card tw dash-compare"><div class="dash-section-head"><div><b>مقایسه عملکرد ماهانه</b><small>${trend}</small></div><button type="button" data-action="go" data-id="reports">گزارش کامل</button></div><table><thead><tr><th></th><th>ماه جاری</th><th>ماه قبل</th><th>تغییر</th></tr></thead><tbody>${(() => { const pct = (a,b) => b ? `${Math.round((a-b)*100/Math.abs(b))}٪` : '—'; return [['درآمد',c.cur.i,c.prev.i],['هزینه',c.cur.e,c.prev.e],['خالص عملیاتی',c.cur.n,c.prev.n]].map(([l,a,b]) => `<tr><td>${l}</td><td>${money(a)}</td><td>${money(b)}</td><td>${pct(a,b)}</td></tr>`).join(''); })()}</tbody></table></section>
+  <section class="dash-lower-grid"><div class="card dash-insights"><div class="dash-section-head"><div><b>بینش‌ها و هشدارهای مالی</b><small>تحلیل قواعدمحور بر اساس داده‌های ثبت‌شده</small></div><span class="dash-ai-mark">تحلیل هوشمند</span></div>${insights.map(x => `<div class="dash-insight ${x.tone}"><span class="dash-insight-icon">${UI.icon(x.tone === 'bad' || x.tone === 'warn' ? 'alert-triangle' : x.tone === 'ok' ? 'check-circle' : 'lightbulb',18)}</span><div><b>${esc(x.title)}</b><p>${esc(x.body)}</p></div></div>`).join('')}</div>
+  <div class="card dash-commitments"><div class="dash-section-head"><div><b>تعهدات ۳۰ روز آینده</b><small>اقساط، بدهی‌ها و هزینه‌های دوره‌ای</small></div><div class="dash-commitment-total"><b>${money(commitmentTotal)}</b><small>برآورد نقد پس از پرداخت‌ها: <strong class="${projectedCash >= 0 ? 'pos' : 'neg'}">${money(projectedCash)}</strong></small></div></div>${commitments.length ? commitments.slice(0,6).map(x => `<div class="dash-commitment-row"><span><b>${esc(x.title)}</b><small>${esc(x.kind)} · ${Calc.isoToJ(x.date)}</small></span><b>${money(x.amount)}</b></div>`).join('') : '<p class="muted-note">در ۳۰ روز آینده تعهد پرداخت ثبت‌شده‌ای وجود ندارد.</p>'}<button type="button" data-action="go" data-id="calendar">مشاهده تقویم مالی</button></div></section>
+  <section class="dash-lower-grid"><div class="card"><div class="dash-section-head"><b>موجودی حساب‌ها</b><button type="button" data-action="go" data-id="accounts">مدیریت حساب‌ها</button></div>${accounts.map(a => `<div class="dash-account-row"><span>${esc(a.name)}</span><b>${money(a.balance)}</b></div>`).join('')}</div><div class="card"><div class="dash-section-head"><b>بودجه‌های ماهانه</b><button type="button" data-action="go" data-id="settings">تنظیم بودجه</button></div>${budgetsDashboardCard() || '<p class="muted-note">برای کنترل مخارج، بودجه دسته‌های هزینه را در تنظیمات تعریف کنید.</p>'}</div></section>
+  <div class="card dash-recent"><div class="dash-section-head"><div><b>آخرین تراکنش‌ها</b><small>آخرین فعالیت‌های ثبت‌شده در دفتر مالی</small></div><button type="button" data-action="go" data-id="transactions">مشاهده همه</button></div>${txTable(Tx.sorted().slice(0,8), false)}</div>
+  <section class="dash-shortcuts"><button type="button" data-action="quick-menu">${UI.icon('plus',18)} ثبت تراکنش جدید</button><button type="button" data-action="go" data-id="reports">${UI.icon('chart',18)} گزارش‌های مالی</button><button type="button" data-action="go" data-id="capital">${UI.icon('account_balance',18)} دارایی و سرمایه</button></section>`;
 }
 
 function txTable(list, del = true, groupByDay = true) {
@@ -591,9 +583,9 @@ function chartsBlock() {
   const row = (l, a, b) => `<tr><td>${l}</td><td>${money(a)}</td><td>${money(b)}</td><td>${pct(a, b)}</td></tr>`;
   const card = (t, h) => `<div class="card"><b>${t}</b><div class="mt-8">${h}</div></div>`;
   return `<div class="charts-grid">
-    ${card('تغییرات سرمایه (موجودی نقد پایان ماه)', Charts.line(Charts.capitalSeries(6)))}
+    ${card('تغییرات سرمایه (موجودی نقد پایان ماه)', Charts.line(Charts.capitalSeries(Dash.getRange())))}
     ${card('وضعیت اقساط', Charts.donut(Charts.installmentStatus()))}
-    ${card('سهم دسته‌های هزینه', Charts.donut(Charts.expenseShare()))}
+    ${card('سهم دسته‌های هزینه', Charts.donut(Dash.categorySpend(Dash.getRange())))}
   </div>
   <div class="card tw"><b>عملکرد ماه جاری نسبت به ماه قبل</b><table><thead><tr><th scope="col"></th><th scope="col">ماه جاری</th><th scope="col">ماه قبل (${c.prevKey})</th><th scope="col">تغییر</th></tr></thead><tbody>${row('درآمد', c.cur.i, c.prev.i)}${row('هزینه', c.cur.e, c.prev.e)}${row('سود/زیان عملیاتی', c.cur.n, c.prev.n)}</tbody></table></div>
   ${(() => {

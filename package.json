@@ -1,6 +1,6 @@
 {
   "name": "capital-manager",
-  "version": "65.1.0",
+  "version": "65.2.2",
   "private": true,
   "description": "مدیریت سرمایه — نرم‌افزار آفلاین مدیریت مالی شخصی و کسب‌وکار با تقویم شمسی",
   "scripts": {
@@ -9,7 +9,8 @@
     "test:bench": "node tests/bench-20k.js",
     "test:e2e": "playwright test",
     "lint": "node tests/lint-check.js",
-    "test:ci": "npm run check && npm run lint && npm test && npm run test:bench"
+    "test:ci": "npm run check && npm run lint && npm test && npm run test:bench",
+    "test:security": "npm audit --audit-level=high"
   },
   "devDependencies": {
     "@playwright/test": "1.66.1",

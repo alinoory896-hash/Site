@@ -6,7 +6,16 @@ const UI = (() => {
   const OPT = new Set(['from', 'to', 'due']);
   const e = Calc.esc;
   const ICON = {"home": "<path d=\"M3 11l9-8 9 8\"/><path d=\"M5 10v10h14V10\"/>", "plus": "<path d=\"M12 5v14M5 12h14\"/>", "swap": "<path d=\"M7 7h13M16 3l4 4-4 4M17 17H4M8 13l-4 4 4 4\"/>", "users": "<circle cx=\"9\" cy=\"8\" r=\"3.2\"/><path d=\"M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6\"/><path d=\"M16 5.5a3 3 0 010 5.8M18 14.5c1.8.8 3 2.6 3 5\"/>", "card": "<rect x=\"3\" y=\"5\" width=\"18\" height=\"14\" rx=\"3\"/><path d=\"M3 10h18M7 15h3\"/>", "calendar": "<rect x=\"3.5\" y=\"5\" width=\"17\" height=\"15\" rx=\"3\"/><path d=\"M8 3v4M16 3v4M3.5 10h17\"/>", "bell": "<path d=\"M6 16V11a6 6 0 1112 0v5l1.5 2h-15L6 16z\"/><path d=\"M10 21h4\"/>", "chart": "<path d=\"M4 20V10M10 20V4M16 20v-7M3 21h18\"/>", "wallet": "<rect x=\"3\" y=\"6\" width=\"18\" height=\"13\" rx=\"3\"/><path d=\"M3 10h18\"/><circle cx=\"16.5\" cy=\"14.5\" r=\"1.2\"/>", "settings": "<path d=\"M4 7h10M18 7h2M4 17h2M10 17h10\"/><circle cx=\"16\" cy=\"7\" r=\"2\"/><circle cx=\"8\" cy=\"17\" r=\"2\"/>", "search": "<circle cx=\"11\" cy=\"11\" r=\"6.5\"/><path d=\"M20 20l-4-4\"/>", "menu": "<path d=\"M4 7h16M4 12h16M4 17h10\"/>", "arrowDown": "<path d=\"M12 4v16M6 14l6 6 6-6\"/>", "arrowUp": "<path d=\"M12 20V4M6 10l6-6 6 6\"/>", "sun": "<circle cx=\"12\" cy=\"12\" r=\"4\"/><path d=\"M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M19 5l-1.5 1.5M6.5 17.5L5 19\"/>", "moon": "<path d=\"M20 14.5A8.5 8.5 0 019.5 4 8.5 8.5 0 1020 14.5z\"/>", "download": "<path d=\"M12 4v11M7 11l5 5 5-5M5 20h14\"/>", "clock": "<circle cx=\"12\" cy=\"12\" r=\"8.5\"/><path d=\"M12 7.5V12l3 2\"/>", "check": "<path d=\"M5 12.5l4.5 4.5L19 7.5\"/>", "file": "<path d=\"M7 3h7l5 5v13H7z\"/><path d=\"M14 3v5h5M12 12v6M9 15h6\"/>", "trend": "<path d=\"M4 16l5-5 4 4 7-8M15 7h5v5\"/>", "lock": "<rect x=\"5\" y=\"11\" width=\"14\" height=\"10\" rx=\"2\"/><path d=\"M8 11V7a4 4 0 018 0v4\"/>", "eye": "<path d=\"M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z\"/><circle cx=\"12\" cy=\"12\" r=\"3\"/>", "eyeOff": "<path d=\"M3 3l18 18M10.6 10.6a2 2 0 002.8 2.8\"/><path d=\"M9.9 5.2A10.4 10.4 0 0112 5c6.5 0 10 7 10 7a16.8 16.8 0 01-3.2 4.2M6.2 6.2A16.8 16.8 0 002 12s3.5 7 10 7a10.4 10.4 0 005.1-1.3\"/>"};
-  const icon = (n, s) => `<svg viewBox="0 0 24 24" width="${s || 22}" height="${s || 22}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICON[n] || ''}</svg>`;
+  Object.assign(ICON, {
+    dashboard: '<rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="5" rx="2"/><rect x="13" y="10" width="8" height="11" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/>',
+    receipt: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6M9 16h3"/>',
+    handshake: '<path d="m3 11 4-4 4 2 2-1 5 3-5 6-4-2-3 1z"/><path d="m7 7 3-3 4 1 3 3M10 13l4 4M13 11l4 3M17 7l4 4"/>',
+    payments: '<rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10h18M7 15h4M16 3l2 3"/>',
+    account_balance: '<path d="m3 9 9-6 9 6M5 10v9M9 10v9M15 10v9M19 10v9M3 21h18M2 9h20"/>',
+    event: '<rect x="3" y="5" width="18" height="16" rx="2.5"/><path d="M8 3v4M16 3v4M3 10h18M8 14h3M8 17h3"/>',
+    analytics: '<path d="M4 20V11M10 20V5M16 20v-8M22 20H2"/><path d="m4 8 6-4 6 5 5-6"/>'
+  });
+  const icon = (n, s) => `<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="${s || 22}" height="${s || 22}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICON[n] || ''}</svg>`;
 
   /* نمایش ارقام فارسی (فقط نمایشی؛ روی عناصر data-latin، code و input اعمال نمی‌شود - P2-8) */
   const faStr = s => String(s).replace(/(\d),(?=\d{3}(?!\d))/g, '$1٬').replace(/\d/g, d => '۰۱۲۳۴۵۶۷۸۹'[d]);
@@ -68,6 +77,8 @@ const UI = (() => {
       if (!r0 || !r0.querySelector('th')) return;
       const h = [...r0.cells].map(c => c.textContent.trim());
       t.classList.add('rt');
+      const card = t.closest('.card');
+      if (card) card.classList.add('table-card');
       [...t.rows].slice(1).forEach(r => [...r.cells].forEach((c, i) => { c.dataset.l = h[i] || ''; }));
     });
   }

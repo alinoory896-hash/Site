@@ -35,6 +35,8 @@ function render(opts = {}) {
   let n = 0, pageHtml = '';
   try { n = Notif.build().length; } catch (err) { console.error('Notification build failed', err); }
   $('#bell').innerHTML = UI.icon('bell', 22) + (n ? `<em class="bd">${n}</em>` : '');
+  $('#bell').setAttribute('aria-label', n ? `اعلان‌ها، ${n} اعلان جدید` : 'اعلان‌ها');
+  $('#bell').title = n ? `${n} اعلان` : 'اعلان‌ها';
   nav();
   applyTheme(getTheme());
   try {
@@ -107,7 +109,6 @@ const applyPrivacy = on => {
   if (b) {
     b.setAttribute('aria-pressed', on ? 'true' : 'false');
     b.innerHTML = UI.icon(on ? 'eyeOff' : 'eye', 20);
-    if (!b.innerHTML || b.innerHTML.indexOf('<svg') === -1) b.textContent = on ? '🙈' : '👁';
   }
 };
 try { applyPrivacy(localStorage.getItem(PRIVACY_KEY) === '1'); } catch (_) { applyPrivacy(false); }
@@ -194,7 +195,18 @@ document.addEventListener('keydown', e => {
 
 
 /* ===== رمزنگاری داده‌ها ===== */
-const VAULT_KEYS = [DB.KEY, DB.AUTOSNAP_KEY];
+function getVaultKeys() {
+  const keys = [DB.KEY, DB.AUTOSNAP_KEY];
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith(DB.KEY + '-corrupt-')) keys.push(key);
+    }
+  } catch (e) { throw new Error('فهرست‌کردن کلیدهای حساس برای Vault ناموفق بود: ' + (e.message || e)); }
+  return [...new Set(keys)];
+}
+
+
 function showVaultLock() {
   if (document.getElementById('vaultLock')) return;
   const VLOCK_KEY = 'capital-manager-vault-lock';
@@ -230,7 +242,17 @@ function showVaultLock() {
       return;
     }
     try {
-      await Vault.unlock(box.querySelector('input').value, VAULT_KEYS);
+      const keys = getVaultKeys();
+      await Vault.unlock(box.querySelector('input').value, keys);
+      // پس از unlock نیز Mirror قدیمی/نیمه‌مهاجرت‌شده را ممیزی و در صورت امکان دوباره رمز می‌کنیم.
+      try {
+        await DB.secureVaultMirrors(keys);
+        await Vault.flush();
+      } catch (integrityError) {
+        DB.lockForVaultIntegrity(integrityError);
+        errEl.textContent = 'رمز درست است، اما وجود نسخهٔ plaintext یا نقص در IndexedDB تأیید شد. داده‌ها قفل ماندند؛ پس از بررسی فضای ذخیره‌سازی صفحه را تازه‌سازی کنید.';
+        return;
+      }
       clearInterval(timer);
       localStorage.removeItem(VLOCK_KEY + '-n');
       localStorage.removeItem(VLOCK_KEY);
@@ -238,7 +260,12 @@ function showVaultLock() {
       others.forEach(el => { try { el.inert = false; } catch (_) {} });
       render();
       if (getPinRecord() && !pinUnlocked) showLockScreen();
-    } catch (_) {
+    } catch (unlockError) {
+      // خطای سازگاری/دادهٔ plaintext با رمز اشتباه یکی نیست؛ شمارنده brute-force فقط برای خطای رمز است.
+      if (unlockError && /plaintext|رمزگذاری‌شده نیست|کلید حساس/.test(String(unlockError.message || ''))) {
+        errEl.textContent = unlockError.message;
+        return;
+      }
       fails++;
       localStorage.setItem(VLOCK_KEY + '-n', String(fails % 5));
       if (fails >= 5) {
@@ -259,21 +286,69 @@ ACTIONS['vault-toggle'] = () => safe(async () => {
   if (Vault.active()) {
     const r = await UI.ask('خاموش کردن رمزنگاری', [{ name: 'p', label: 'رمز فعلی داده', kind: 'password' }]);
     if (!r) return;
-    await Vault.disable(r.p, VAULT_KEYS); await DB.syncToIDB();
-    toast('رمزنگاری خاموش شد');
+    await DB.withVaultLock(async () => {
+      if (!Vault.active()) throw new Error('وضعیت Vault در تب دیگری تغییر کرده است؛ صفحه را دوباره بارگذاری کنید.');
+      const keys = getVaultKeys();
+      try {
+        // Vault تا پایان mirror اتمیک IndexedDB فعال می‌ماند؛ شکست mirror باعث بازگشت ciphertext می‌شود.
+        await Vault.disable(r.p, keys, async () => {
+          if (IDBStore && IDBStore.isSupported()) await DB.syncToIDB();
+        });
+      } catch (e) {
+        if (Vault.active()) {
+          try { await DB.secureVaultMirrors(keys); await Vault.flush(); }
+          catch (repairError) {
+            DB.lockForVaultIntegrity(new Error('خاموش‌سازی Vault و بازگردانی mirror رمزنگاری‌شده شکست خورد: ' + (repairError.message || repairError)));
+            throw new Error('یکپارچگی امنیتی مخزن قابل تأیید نیست؛ ثبت مالی قفل شد.');
+          }
+        }
+        if (e && e.rollbackFailed) {
+          DB.lockForVaultIntegrity(e);
+          throw new Error('بازگردانی امن Vault کامل نشد؛ ثبت مالی قفل شد و باید نسخه پشتیبان بررسی شود.');
+        }
+        throw e;
+      }
+      DB.notifyVaultChanged(false);
+    });
+    toast('رمزنگاری خاموش شد و داده‌ها در مخازن قابل‌خواندن همگام شدند.');
   } else {
     const r = await UI.ask('رمزنگاری داده‌ها — فراموشی رمز یعنی از دست رفتن داده‌ها؛ اول پشتیبان بگیرید', [{ name: 'a', label: 'رمز جدید (حداقل ۸ کاراکتر)', kind: 'password' }, { name: 'b', label: 'تکرار رمز', kind: 'password' }]);
     if (!r) return;
     if (r.a !== r.b) throw new Error('دو رمز یکسان نیستند');
-    await Vault.enable(r.a, VAULT_KEYS);
-    Object.keys(localStorage).filter(k => k.startsWith(DB.KEY + '-corrupt-')).forEach(k => localStorage.removeItem(k));
-    if (typeof IDBStore !== 'undefined') {
-      for (const k of VAULT_KEYS) {
-        const ok = await IDBStore.remove(k);
-        if (ok === false) console.warn('پاک‌سازی آینه IndexedDB ناموفق بود:', k);
+    await DB.withVaultLock(async ({ revision }) => {
+      if (Vault.active()) throw new Error('Vault در تب دیگری فعال شده است؛ صفحه را دوباره بارگذاری کنید.');
+      if (!Number.isSafeInteger(revision) || revision !== DB.get().rev) throw new Error('Revision داده در زمان مهاجرت تغییر کرده است؛ دوباره تلاش کنید.');
+      const keys = getVaultKeys();
+      try {
+        await Vault.enable(r.a, keys);
+        await DB.secureVaultMirrors(keys);
+        await Vault.flush();
+        // کنترل نهایی: داده اصلی و snapshot باید ciphertext باشند و هیچ کلید حساس اضافه‌ای باقی نماند.
+        for (const key of keys) {
+          const raw = localStorage.getItem(key);
+          if (raw != null && !raw.startsWith('E1:')) throw new Error('نسخه plaintext در localStorage باقی مانده است: ' + key);
+        }
+      } catch (migrationError) {
+        if (Vault.active()) {
+          try {
+            // بازگردانی، هم localStorage و هم mirror IDB را به وضعیت plaintext قبلی برمی‌گرداند.
+            await Vault.disable(null, keys, async () => {
+              if (IDBStore && IDBStore.isSupported()) await DB.syncToIDB();
+            });
+          } catch (rollbackError) {
+            DB.lockForVaultIntegrity(new Error('مهاجرت Vault شکست خورد و rollback نیز کامل نشد: ' + (rollbackError.message || rollbackError)));
+            throw new Error('وضعیت امنیتی ذخیره‌سازی قابل تضمین نیست. ثبت مالی قفل شد؛ صفحه را نبندید و از خروجی/بازیابی پشتیبان کمک بگیرید.');
+          }
+        }
+        if (migrationError && migrationError.rollbackFailed) {
+          DB.lockForVaultIntegrity(migrationError);
+          throw new Error('بازگردانی اولیه Vault شکست خورد؛ ثبت مالی قفل شد.');
+        }
+        throw new Error('Vault فعال نشد؛ داده‌های حساس در مخزن اصلی به حالت قبل برگشتند. علت: ' + (migrationError.message || migrationError));
       }
-    }
-    toast('رمزنگاری روشن شد');
+      DB.notifyVaultChanged(true);
+    });
+    toast('رمزنگاری روشن شد؛ نسخه‌های حساس IndexedDB نیز تأیید شدند.');
   }
   render();
 });

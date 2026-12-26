@@ -132,9 +132,9 @@ test('Capital.summary(asOf) حساب‌های بازشده بعد از asOf را
   assert.strictEqual(todaySum.partialHistorical, false);
 });
 
-test('sw.js در به‌روزرسانی کش از event.waitUntil و نسخه v65.1 استفاده می‌کند', () => {
+test('sw.js در به‌روزرسانی کش از event.waitUntil و نسخه v65.2.2 استفاده می‌کند', () => {
   const sw = read('sw.js');
-  assert.ok(sw.includes("CACHE_PREFIX + 'v65.1'"), 'نسخه کش باید v65 باشد');
+  assert.ok(sw.includes("CACHE_PREFIX + 'v65.2.2'"), 'نسخه کش باید v65 باشد');
   assert.ok(sw.includes('event.waitUntil(p)'), 'cache.put باید داخل event.waitUntil باشد');
 });
 

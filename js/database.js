@@ -87,10 +87,29 @@ const Vault = (() => {
   };
   const flush = async () => { await pending; if (failed) { const e = failed; failed = null; await refresh(); throw e; } };
   const unlock = async (pw, keys) => {
-    const raw = localStorage.getItem(keys[0]), s = un64(raw.slice(TAG.length).split('.')[0]), k = await derive(pw, s);
-    cache.set(keys[0], await open(raw, k));
-    for (const n of keys.slice(1)) { const v = localStorage.getItem(n); if (sealed(v)) { try { cache.set(n, await open(v, k)); } catch (e) { console.warn('[Vault] unlock skipped key:', n, e && e.message); } } }
-    key = k; salt = s;
+    const raw = localStorage.getItem(keys[0]);
+    if (!sealed(raw)) throw new Error('مخزن اصلی Vault رمزگذاری‌شده نیست یا در دسترس نیست');
+    const s = un64(raw.slice(TAG.length).split('.')[0]);
+    const k = await derive(pw, s);
+    const unlocked = new Map();
+    try {
+      unlocked.set(keys[0], await open(raw, k));
+      for (const n of keys.slice(1)) {
+        const value = localStorage.getItem(n);
+        if (value == null) continue;
+        if (!sealed(value)) throw new Error('کلید حساس «' + n + '» خارج از Vault و به‌صورت plaintext ذخیره شده است.');
+        unlocked.set(n, await open(value, k));
+      }
+      cache.clear();
+      unlocked.forEach((value, name) => cache.set(name, value));
+      key = k;
+      salt = s;
+    } catch (e) {
+      cache.clear();
+      key = null;
+      salt = null;
+      throw e;
+    }
   };
   const enable = async (pw, keys) => {
     if (typeof pw !== 'string' || pw.length < 8) throw new Error('رمز باید حداقل ۸ کاراکتر باشد');
@@ -114,35 +133,62 @@ const Vault = (() => {
       }
       key = k; salt = s;
     } catch (e) {
+      const rollbackErrors = [];
       for (let i = written.length - 1; i >= 0; i--) {
         const [n, oldV] = written[i];
-        try { localStorage.setItem(n, oldV); } catch (re) { console.warn('Vault enable rollback error:', re); }
+        try { localStorage.setItem(n, oldV); } catch (re) { rollbackErrors.push(re); }
       }
       cache.clear();
       prevCache.forEach((v, n) => cache.set(n, v));
+      if (rollbackErrors.length) {
+        const fatal = new Error('فعال‌سازی Vault شکست خورد و بازگردانی localStorage کامل نشد.');
+        fatal.rollbackFailed = true;
+        fatal.cause = e;
+        fatal.rollbackErrors = rollbackErrors;
+        throw fatal;
+      }
       throw e;
     }
   };
-  const disable = async (pw, keys) => {
+  // callback فقط پس از نوشتن plaintext در localStorage و پیش از پاک‌کردن کلید حافظه اجرا می‌شود؛
+  // اگر mirror اتمیک IndexedDB شکست بخورد، ciphertextهای قبلی برگردانده می‌شوند.
+  const disable = async (pw, keys, beforeClear) => {
     await flush();
     if (!key) return;
     if (pw !== null) await open(localStorage.getItem(keys[0]), await derive(pw, salt)).catch(() => { throw new Error('رمز نادرست است'); });
-    const prevRaw = [];
-    for (const [n] of cache) prevRaw.push([n, localStorage.getItem(n)]);
+    const previous = [...cache].map(([n, value]) => [n, localStorage.getItem(n), value]);
     const written = [];
     try {
-      for (const [n, v] of cache) {
-        localStorage.setItem(n, v);
+      for (const [n, , value] of previous) {
+        localStorage.setItem(n, value);
         written.push(n);
       }
+      if (typeof beforeClear === 'function') await beforeClear();
       key = null; salt = null; cache.clear();
     } catch (e) {
-      for (const [n, oldRaw] of prevRaw) {
+      const rollbackErrors = [];
+      for (const [n, oldRaw] of previous) {
         if (!written.includes(n)) continue;
         try {
           if (oldRaw === null) localStorage.removeItem(n);
           else localStorage.setItem(n, oldRaw);
-        } catch (re) { console.warn('Vault disable rollback error:', re); }
+        } catch (re) { rollbackErrors.push(re); }
+      }
+      // بررسی واقعی rollback؛ در صورت شکست set/remove، تلاش دوم با ciphertext بازتولیدشده.
+      for (const [n, oldRaw, value] of previous) {
+        if (localStorage.getItem(n) === oldRaw) continue;
+        try {
+          const encrypted = await seal(value);
+          localStorage.setItem(n, encrypted);
+        } catch (re) { rollbackErrors.push(re); }
+      }
+      const unsafe = previous.some(([n]) => !sealed(localStorage.getItem(n)));
+      if (unsafe) {
+        const fatal = new Error('غیرفعال‌سازی Vault شکست خورد و بازگردانی ciphertext به‌طور کامل تأیید نشد.');
+        fatal.rollbackFailed = true;
+        fatal.cause = e;
+        fatal.rollbackErrors = rollbackErrors;
+        throw fatal;
       }
       throw e;
     }
@@ -197,6 +243,27 @@ const DB = (() => {
     return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value;
   };
   const idOk = id => typeof id === 'string' && /^[a-z0-9]+$/i.test(id);
+  const VALID_THEMES = Object.freeze(['light', 'dark', 'hc']);
+
+  function validateSettings(settings, opts = {}) {
+    const errs = [];
+    if (!settings || typeof settings !== 'object' || Array.isArray(settings)) {
+      if (opts.strict) errs.push('تنظیمات پشتیبان نامعتبر است');
+      return errs;
+    }
+    const bad = (condition, message, key, fallback) => {
+      if (!condition) { if (opts.strict) errs.push(message); else settings[key] = fallback; }
+    };
+    bad(typeof settings.name === 'string', 'نام برنامه نامعتبر است', 'name', empty().settings.name);
+    bad(['تومان', 'ریال'].includes(settings.unit), 'واحد پول نامعتبر است', 'unit', 'تومان');
+    // hc در نسخه‌های قبلی در settings ذخیره شده است؛ برای Backup قدیمی معتبر می‌ماند.
+    bad(settings.theme == null || VALID_THEMES.includes(settings.theme), 'قالب ظاهری نامعتبر است', 'theme', 'light');
+    bad(settings.alertDays == null || (Number.isSafeInteger(settings.alertDays) && settings.alertDays >= 0 && settings.alertDays <= 3650), 'روزهای هشدار نامعتبر است', 'alertDays', 7);
+    bad(settings.dropPct == null || (Number.isSafeInteger(settings.dropPct) && settings.dropPct >= 0 && settings.dropPct <= 100), 'درصد هشدار افت سرمایه نامعتبر است', 'dropPct', 30);
+    bad(typeof settings.allowOverdraft === 'boolean', 'تنظیم اجازه اضافه‌برداشت باید بولی باشد', 'allowOverdraft', false);
+    bad(settings.lastBackupAt == null || (typeof settings.lastBackupAt === 'string' && !Number.isNaN(new Date(settings.lastBackupAt).getTime())), 'تاریخ آخرین پشتیبان نامعتبر است', 'lastBackupAt', null);
+    return errs;
+  }
 
   const deepClone = obj => {
     if (typeof structuredClone === 'function') {
@@ -225,21 +292,12 @@ const DB = (() => {
       else obj.seq = 0;
     }
 
-    // settings؛ در پشتیبان strict مقدارهای امنیتی/مالی ناسازگار باید رد شوند.
+    // settings؛ قرارداد مشترک برای commit، Backup و Restore.
     if (!obj.settings || typeof obj.settings !== 'object' || Array.isArray(obj.settings)) {
       if (opts.strict) errs.push('تنظیمات پشتیبان نامعتبر است');
       obj.settings = empty().settings;
     } else {
-      const bad = (condition, message, key, fallback) => {
-        if (!condition) { if (opts.strict) errs.push(message); else obj.settings[key] = fallback; }
-      };
-      bad(typeof obj.settings.name === 'string', 'نام برنامه نامعتبر است', 'name', empty().settings.name);
-      bad(['تومان','ریال'].includes(obj.settings.unit), 'واحد پول نامعتبر است', 'unit', 'تومان');
-      bad(obj.settings.theme == null || ['light', 'dark'].includes(obj.settings.theme), 'قالب ظاهری نامعتبر است', 'theme', 'light');
-      bad(obj.settings.alertDays == null || (Number.isSafeInteger(obj.settings.alertDays) && obj.settings.alertDays >= 0 && obj.settings.alertDays <= 3650), 'روزهای هشدار نامعتبر است', 'alertDays', 7);
-      bad(obj.settings.dropPct == null || (Number.isSafeInteger(obj.settings.dropPct) && obj.settings.dropPct >= 0 && obj.settings.dropPct <= 100), 'درصد هشدار افت سرمایه نامعتبر است', 'dropPct', 30);
-      bad(typeof obj.settings.allowOverdraft === 'boolean', 'تنظیم اجازه اضافه‌برداشت باید بولی باشد', 'allowOverdraft', false);
-      bad(obj.settings.lastBackupAt == null || (typeof obj.settings.lastBackupAt === 'string' && !Number.isNaN(new Date(obj.settings.lastBackupAt).getTime())), 'تاریخ آخرین پشتیبان نامعتبر است', 'lastBackupAt', null);
+      errs.push(...validateSettings(obj.settings, opts));
     }
 
     // arrays
@@ -498,7 +556,7 @@ const DB = (() => {
     s.settings = Object.assign({}, base.settings, obj.settings || {});
     if (typeof s.settings.name !== 'string' || !s.settings.name.trim()) s.settings.name = base.settings.name;
     if (!['تومان','ریال'].includes(s.settings.unit)) s.settings.unit = 'تومان';
-    if (!['light','dark'].includes(s.settings.theme)) s.settings.theme = 'light';
+    if (!VALID_THEMES.includes(s.settings.theme)) s.settings.theme = 'light';
     if (!Number.isSafeInteger(s.settings.alertDays) || s.settings.alertDays < 0 || s.settings.alertDays > 3650) s.settings.alertDays = 7;
     if (!Number.isSafeInteger(s.settings.dropPct) || s.settings.dropPct < 0 || s.settings.dropPct > 100) s.settings.dropPct = 30;
     if (typeof s.settings.allowOverdraft !== 'boolean') s.settings.allowOverdraft = false;
@@ -538,15 +596,19 @@ const DB = (() => {
   let cacheEpoch = 0;
   const listeners = new Set();
   let deferNotify = false;
-  const broadcastStateChanged = rev => {
+  let dbBroadcastChannel = null;
+  const postDBMessage = message => {
     try {
-      if (typeof BroadcastChannel !== 'undefined') {
+      if (dbBroadcastChannel) dbBroadcastChannel.postMessage(message);
+      else if (typeof BroadcastChannel !== 'undefined') {
         const bc = new BroadcastChannel('capital-manager');
-        bc.postMessage({ type: 'state-changed', rev });
+        bc.postMessage(message);
         bc.close();
       }
-    } catch (e) { console.debug('[DB] ignored non-fatal error:', e && e.message); }
+    } catch (e) { console.debug('[DB] broadcast ignored:', e && e.message); }
   };
+  const broadcastStateChanged = rev => postDBMessage({ type: 'state-changed', rev });
+  const broadcastVaultChanged = enabled => postDBMessage({ type: 'vault-changed', enabled: !!enabled, rev: state && state.rev || 0 });
   let pendingNotify = [];
 
   /* رکوردهای منفرد نامعتبر را جدا می‌کند تا یک ورودی خراب کل برنامه را متوقف نکند. */
@@ -857,6 +919,8 @@ const DB = (() => {
         }
       }
       fn(state);
+      const settingErrors = validateSettings(state.settings, { strict: true });
+      if (settingErrors.length) throw new Error('تنظیمات تغییرکرده معتبر نیست:\n' + settingErrors.join('\n'));
       assignSeq(state);
       assertReferentialIntegrity(state);
       assertLedgerBalances(state, snap);
@@ -934,9 +998,12 @@ const DB = (() => {
 
   const LEASE_KEY = KEY + ':lease';
   const LEASE_TTL_MS = 5000;
-  function withExclusiveLock(fn) {
+  function withExclusiveLock(fn, requireWebLocks = false) {
     if (typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function') {
       return navigator.locks.request(KEY + ':commit', { mode: 'exclusive' }, fn);
+    }
+    if (requireWebLocks && typeof window !== 'undefined') {
+      throw new Error('برای تغییر وضعیت Vault به‌صورت امن بین تب‌ها، مرورگر باید Web Locks را پشتیبانی کند.');
     }
     // در مرورگر واقعی، بدون Web Locks فقط CAS اتمیک IndexedDB (در حالت غیر Vault) قابل اتکاست.
     // localStorage lease یک compare-and-swap اتمیک نیست؛ بنابراین در حالت ناامن نوشتن مالی را متوقف می‌کنیم.
@@ -974,6 +1041,88 @@ const DB = (() => {
       throw e;
     }
   }
+  async function refreshForVaultTransition() {
+    if (Vault.locked(KEY)) throw new Error('Vault در تب دیگری تغییر کرده است؛ صفحه را دوباره بارگذاری و باز کنید.');
+    if (Vault.active()) {
+      await Vault.flush();
+      await Vault.refresh();
+      if (Vault.locked(KEY)) throw new Error('قفل Vault در حین همگام‌سازی تغییر کرد؛ دوباره تلاش کنید.');
+    }
+
+    const candidates = [];
+    const localRaw = unpack(Vault.get(KEY));
+    if (localRaw) {
+      let local;
+      try { local = JSON.parse(localRaw); } catch (_) { throw new Error('داده محلی قابل خواندن نیست؛ تغییر وضعیت Vault متوقف شد.'); }
+      if (!local || typeof local !== 'object' || !Number.isSafeInteger(local.rev) || local.rev < 0) {
+        throw new Error('Revision داده محلی معتبر نیست؛ تغییر وضعیت Vault متوقف شد.');
+      }
+      candidates.push({ source: 'localStorage', value: local, raw: JSON.stringify(local) });
+    }
+
+    if (!Vault.active() && idbAvailable() && IDBStore && typeof IDBStore.get === 'function') {
+      let idbRaw;
+      try { idbRaw = await IDBStore.get(KEY); }
+      catch (e) { throw new Error('خواندن داده IndexedDB برای مهاجرت Vault ناموفق بود: ' + (e.message || e)); }
+      if (idbRaw != null) {
+        if (typeof idbRaw !== 'string' || idbRaw.startsWith('E1:')) {
+          throw new Error('محتوای IndexedDB با وضعیت فعلی Vault سازگار نیست؛ برای جلوگیری از overwrite، مهاجرت متوقف شد.');
+        }
+        let persisted;
+        try { persisted = JSON.parse(idbRaw); } catch (_) { throw new Error('نسخه IndexedDB قابل خواندن نیست؛ تغییر وضعیت Vault متوقف شد.'); }
+        if (!persisted || typeof persisted !== 'object' || !Number.isSafeInteger(persisted.rev) || persisted.rev < 0) {
+          throw new Error('Revision نسخه IndexedDB معتبر نیست؛ تغییر وضعیت Vault متوقف شد.');
+        }
+        candidates.push({ source: 'IndexedDB', value: persisted, raw: JSON.stringify(persisted) });
+      }
+    }
+
+    if (candidates.length > 1) {
+      const maxRev = Math.max(...candidates.map(c => c.value.rev));
+      const sameRev = candidates.filter(c => c.value.rev === maxRev);
+      if (sameRev.length > 1 && sameRev.some(c => c.raw !== sameRev[0].raw)) {
+        throw new Error('داده‌های localStorage و IndexedDB با revision یکسان اما محتوای متفاوت دارند؛ تغییر وضعیت Vault متوقف شد.');
+      }
+    }
+
+    const newest = candidates.sort((a, b) => b.value.rev - a.value.rev)[0];
+    // اگر localStorage mirror وجود ندارد، حتی با revision برابر باید payload تأییدشده materialize شود.
+    if (newest && (newest.value.rev > (Number.isSafeInteger(state.rev) ? state.rev : 0) || !localRaw)) {
+      const next = loadSafeObject(newest.value);
+      if (!next) throw new Error('نسخه جدید داده قابل اعتبارسنجی نیست؛ تغییر وضعیت Vault متوقف شد.');
+      assertReferentialIntegrity(next);
+      assertLedgerBalances(next, next);
+      applyInPlace(next);
+      lastKnownRev = next.rev;
+      if (!Vault.active()) {
+        Vault.set(KEY, pack(JSON.stringify(next)));
+        await Vault.flush();
+      }
+    }
+    return { revision: state.rev, state };
+  }
+
+  function withVaultLock(fn) {
+    return withExclusiveLock(async () => {
+      const context = await refreshForVaultTransition();
+      return fn(context);
+    }, true);
+  }
+
+  function notifyVaultChanged(enabled) {
+    broadcastVaultChanged(enabled);
+  }
+
+  function lockForVaultIntegrity(error) {
+    const reason = error && error.message ? error.message : String(error || 'یکپارچگی Vault تأیید نشد');
+    writeLocked = true;
+    storageUnavailable = true;
+    storageFailure = error instanceof Error ? error : new Error(reason);
+    storageHealth.mode = 'error';
+    storageHealth.lastError = reason;
+    listeners.forEach(cb => { try { cb({ type: 'locked', reason: 'امنیت Vault تأیید نشد: ' + reason }); } catch (err) { console.warn('[DB] listener error:', err && err.message); } });
+  }
+
   const locked = work => withExclusiveLock(Vault.active() ? async () => {
     await Vault.refresh();
     const snap = JSON.stringify(state), oldKnown = lastKnownRev, oldHealth = { ...storageHealth };
@@ -1089,8 +1238,8 @@ const DB = (() => {
       if (!preserveCorrupt || corruptRaw == null) return idbPrimary ? Promise.resolve() : null;
       const archiveKey = CORRUPT_PREFIX + Date.now();
       try {
-        localStorage.setItem(archiveKey, corruptRaw);
-        return idbPrimary ? Promise.resolve() : null;
+        Vault.set(archiveKey, corruptRaw);
+        return Vault.active() ? Vault.flush() : (idbPrimary ? Promise.resolve() : null);
       } catch (e) {
         if (!idbPrimary) throw e;
         return IDBStore.set(archiveKey, corruptRaw).then(ok => {
@@ -1182,13 +1331,28 @@ const DB = (() => {
 
   if (typeof window !== 'undefined') {
     window.addEventListener('storage', e => {
-      if (e.key === KEY && e.newValue) Vault.refresh().then(checkRemote).catch(err => { console.warn('[DB] دریافت تغییرات تب دیگر ناموفق بود:', err && err.message); });
+      if (e.key === KEY && e.newValue) {
+        // تب فاقد کلید نباید ciphertext را مثل یک state عادی ببیند؛ reload آن را به Vault lock می‌برد.
+        if (!Vault.active() && typeof e.newValue === 'string' && e.newValue.startsWith('E1:')) {
+          if (typeof location !== 'undefined' && typeof location.reload === 'function') location.reload();
+          return;
+        }
+        Vault.refresh().then(checkRemote).catch(err => { console.warn('[DB] دریافت تغییرات تب دیگر ناموفق بود:', err && err.message); });
+      }
     });
     try {
       if (typeof BroadcastChannel !== 'undefined') {
         const bc = new BroadcastChannel('capital-manager');
+        dbBroadcastChannel = bc;
         bc.onmessage = msg => {
-          if (msg.data && msg.data.type === 'state-changed') Vault.refresh().then(checkRemote).catch(err => { console.warn('[DB] دریافت تغییرات تب دیگر ناموفق بود:', err && err.message); });
+          if (!msg.data) return;
+          if (msg.data.type === 'state-changed') {
+            Vault.refresh().then(checkRemote).catch(err => { console.warn('[DB] دریافت تغییرات تب دیگر ناموفق بود:', err && err.message); });
+          } else if (msg.data.type === 'vault-changed') {
+            listeners.forEach(fn => { try { fn({ type: 'vault-changed', enabled: !!msg.data.enabled }); } catch (err) { console.warn('[DB] vault listener error:', err && err.message); } });
+            // بازسازی حافظه و lock-screen در هر تب؛ از نمایش state بازِ قبلی جلوگیری می‌شود.
+            if (typeof location !== 'undefined' && typeof location.reload === 'function') location.reload();
+          }
         };
       }
     } catch (e) { console.debug('[DB] broadcast/storage sync ignored:', e && e.message); }
@@ -1370,14 +1534,132 @@ const DB = (() => {
     pushAudit(s, 'currency_convert', fromUnit + ' -> ' + toUnit);
   }
 
+  async function secureVaultMirrors(keys = [KEY, AUTOSNAP_KEY]) {
+    if (!idbAvailable()) return true;
+    if (!IDBStore || typeof IDBStore.keys !== 'function' || typeof IDBStore.replaceMany !== 'function') {
+      throw new Error('نسخه IndexedDB از مهاجرت اتمیک Vault پشتیبانی نمی‌کند.');
+    }
+    const before = await IDBStore.keys();
+    const entries = [];
+    const removals = [];
+    const sensitiveKeys = new Set(keys);
+    // Snapshot و نسخه‌های quarantine ممکن است فقط در IDB مانده باشند (مثلاً پس از محدودیت localStorage).
+    // آن‌ها را پیش از پاک‌سازی به Vault منتقل می‌کنیم تا migration به حذف بی‌صدای داده تبدیل نشود.
+    for (const key of before) {
+      if (key === AUTOSNAP_KEY || (typeof key === 'string' && key.startsWith(CORRUPT_PREFIX))) {
+        sensitiveKeys.add(key);
+        if (localStorage.getItem(key) == null) {
+          const legacyRaw = await IDBStore.get(key);
+          if (legacyRaw != null) {
+            if (typeof legacyRaw !== 'string' || legacyRaw.startsWith('E1:')) {
+              throw new Error('رکورد حساس IndexedDB بدون مرجع رمزگشایی localStorage یافت شد: ' + key);
+            }
+            Vault.set(key, legacyRaw);
+          }
+        }
+      }
+    }
+    await Vault.flush();
+    for (const key of [KEY, AUTOSNAP_KEY, ...[...sensitiveKeys].filter(k => typeof k === 'string' && k.startsWith(CORRUPT_PREFIX))]) {
+      const encrypted = localStorage.getItem(key);
+      if (encrypted != null) {
+        if (typeof encrypted !== 'string' || !encrypted.startsWith('E1:')) {
+          throw new Error('نسخه رمزنگاری‌شده معتبر برای «' + key + '» ایجاد نشده است.');
+        }
+        entries.push({ key, value: encrypted });
+      } else if (before.includes(key)) {
+        removals.push(key);
+      }
+    }
+    // این object store اختصاصی برنامه است: فقط payload، snapshot، quarantine و revision غیرحساس باقی می‌مانند.
+    for (const key of before) {
+      const known = key === KEY + ':rev' || key === KEY || key === AUTOSNAP_KEY || sensitiveKeys.has(key);
+      if (!known) removals.push(key);
+    }
+    let atomicError = null;
+    try {
+      const written = await IDBStore.replaceMany(entries, removals);
+      if (written !== true) throw new Error('تراکنش پاک‌سازی/جایگزینی IndexedDB تأیید نشد.');
+    } catch (e) {
+      atomicError = e;
+      // fallback fail-closed: ابتدا هر payload حساس را با ciphertext جایگزین و سپس کلیدهای ناشناخته را حذف می‌کنیم.
+      // نتیجه فقط پس از read-back تأیید می‌شود؛ false یا خطای هر عملیات، مهاجرت را ناموفق می‌کند.
+      for (const entry of entries) {
+        const ok = await IDBStore.set(entry.key, entry.value);
+        if (ok !== true) throw new Error('جایگزینی fallback برای «' + entry.key + '» ناموفق بود: ' + (e.message || e));
+      }
+      for (const key of removals) {
+        const ok = await IDBStore.remove(key);
+        if (ok !== true) throw new Error('حذف fallback کلید قدیمی «' + key + '» ناموفق بود: ' + (e.message || e));
+      }
+    }
+
+    const after = await IDBStore.keys();
+    const allowedKeys = new Set([KEY + ':rev', ...sensitiveKeys]);
+    const leakedKeys = after.filter(key => !allowedKeys.has(key));
+    if (leakedKeys.length) throw new Error('کلیدهای قدیمی یا Snapshotهای اضافی در IndexedDB باقی مانده‌اند: ' + leakedKeys.join(', ') + '؛ مجاز: ' + [...allowedKeys].join(', '));
+    for (const key of sensitiveKeys) {
+      const raw = await IDBStore.get(key);
+      const existsLocally = localStorage.getItem(key) != null;
+      if (existsLocally && (typeof raw !== 'string' || !raw.startsWith('E1:'))) {
+        throw new Error('تأیید رمزنگاری مجدد IndexedDB برای «' + key + '» ناموفق بود.');
+      }
+      if (!existsLocally && raw != null) throw new Error('نسخه بدون مرجع «' + key + '» در IndexedDB باقی مانده است.');
+    }
+    // هر کلید حساس localStorage باید در مجموعه مهاجرت قرار گرفته باشد.
+    for (const key of sensitiveKeys) {
+      const raw = localStorage.getItem(key);
+      if (raw != null && !raw.startsWith('E1:')) throw new Error('نسخه plaintext در localStorage باقی مانده است: ' + key);
+    }
+    return true;
+  }
+
+  async function syncToIDB() {
+    if (!idbAvailable()) return false;
+    if (!IDBStore || typeof IDBStore.replaceMany !== 'function') throw new Error('همگام‌سازی اتمیک IndexedDB در دسترس نیست.');
+    await Vault.flush();
+    const main = unpack(Vault.get(KEY));
+    if (typeof main !== 'string') throw new Error('داده اصلی برای همگام‌سازی IndexedDB در دسترس نیست.');
+    const entries = [{ key: KEY, value: main }];
+    const removes = [];
+    const snap = unpack(Vault.get(AUTOSNAP_KEY));
+    if (typeof snap === 'string') entries.push({ key: AUTOSNAP_KEY, value: snap });
+    else removes.push(AUTOSNAP_KEY);
+    const localSensitiveKeys = new Set([KEY, AUTOSNAP_KEY]);
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const name = localStorage.key(i);
+        if (typeof name === 'string' && name.startsWith(CORRUPT_PREFIX)) {
+          localSensitiveKeys.add(name);
+          const raw = unpack(Vault.get(name));
+          if (typeof raw === 'string') entries.push({ key: name, value: raw });
+        }
+      }
+    } catch (e) { throw new Error('فهرست نسخه‌های بازیابی برای همگام‌سازی ناموفق بود: ' + (e.message || e)); }
+    const existing = await IDBStore.keys();
+    for (const key of existing) {
+      if (typeof key === 'string' && key.startsWith(CORRUPT_PREFIX) && !localSensitiveKeys.has(key)) removes.push(key);
+    }
+    const ok = await IDBStore.replaceMany(entries, removes);
+    if (ok !== true) throw new Error('تراکنش همگام‌سازی IndexedDB تأیید نشد.');
+    for (const entry of entries) {
+      const persisted = await IDBStore.get(entry.key);
+      if (persisted !== entry.value) throw new Error('تأیید خواندن مجدد IndexedDB ناموفق بود: ' + entry.key);
+    }
+    for (const key of removes) {
+      if (await IDBStore.get(key) != null) throw new Error('حذف کلید قدیمی از IndexedDB تأیید نشد: ' + key);
+    }
+    return true;
+  }
+
   return {
-    SCHEMA_VERSION, get, getCacheEpoch, commit, commitWithLock,
+    SCHEMA_VERSION, get, getCacheEpoch, commit, commitWithLock, withVaultLock, notifyVaultChanged, lockForVaultIntegrity,
     supportsAtomicLocks: () => (typeof navigator !== 'undefined' && !!(navigator.locks && typeof navigator.locks.request === 'function')) || (idbAvailable() && !Vault.active()),
     uid, nextSeq, compareTx, replace, replaceWithLock, recover, recoverWithLock,
     startFreshWithLock, startFresh, saveAutoSnapshot, getAutoSnapshot,
     empty, validate, quarantineInvalidRecords, checkRemote, onChange, migrate, pushAudit, log,
     storageStats, clearQuarantine, findBalanceViolations, convertCurrencyUnit,
-    syncToIDB: () => idbAvailable() ? IDBStore.set(KEY, JSON.stringify(state)) : Promise.resolve(false),
+    syncToIDB, secureVaultMirrors,
     restoreFromIDBIfNewer,
     storageMode: () => storageHealth.mode === 'degraded' && !idbAvailable() ? 'localStorage-primary' : (storageHealth.mode || 'degraded'),
     flushIDB: () => lastIdbPromise || Promise.resolve(null),

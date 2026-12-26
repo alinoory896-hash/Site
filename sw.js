@@ -1,6 +1,6 @@
-/* Service Worker نسخه‌دار v65.1: HTML شبکه‌اول، دارایی‌های ثابت stale-while-revalidate */
+/* Service Worker نسخه‌دار v65.2.2: HTML شبکه‌اول، دارایی‌های ثابت stale-while-revalidate */
 const CACHE_PREFIX = 'capital-manager-';
-const CACHE = CACHE_PREFIX + 'v65.1';
+const CACHE = CACHE_PREFIX + 'v65.2.2';
 const ASSETS = [
   './index.html',
   './manifest.json',
@@ -9,6 +9,7 @@ const ASSETS = [
   './icons/icon-maskable-512.png',
   './icons/apple-touch-icon.png',
   './css/style.css',
+  './css/material3.css',
   './css/fonts.css',
   './fonts/Vazirmatn-Regular.woff2',
   './fonts/Vazirmatn-Bold.woff2',
