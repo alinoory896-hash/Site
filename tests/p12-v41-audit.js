@@ -99,8 +99,8 @@ function makeSandbox() {
     assert.strictEqual(await sb.Backup.verifyChecksumAsync(tampered), false);
   });
 
-  await test('V41-7: sw.js نسخه v65.2.2 است و همه جداول اصلی views.js دارای thead/tbody هستند', () => {
-    assert.match(read('sw.js'), /CACHE_PREFIX \+ 'v65.2.2'/);
+  await test('V41-7: sw.js نسخه v65.2.3 است و همه جداول اصلی views.js دارای thead/tbody هستند', () => {
+    assert.match(read('sw.js'), /CACHE_PREFIX \+ 'v65.2.3'/);
     const views = read('js/views.js');
     assert.match(views, /<table><thead>/);
     assert.match(views, /<\/tbody><\/table>/);

@@ -312,6 +312,6 @@ async function prepareFinancialData(env) {
     assert.match(css, /max-height:\s*min\(90vh,\s*860px\);[\s\S]{0,100}max-height:\s*min\(90dvh,\s*860px\)/);
     assert.match(css, /@supports\s+not\s*\(backdrop-filter:/);
   });
-  console.log(`\nنتیجه P25 v65.2.2 hardening: ${passed}/16 موفق، ${failed} ناموفق`);
+  console.log(`\nنتیجه P25 v65.2.3 hardening: ${passed}/16 موفق، ${failed} ناموفق`);
   if (failed) process.exit(1);
 })();

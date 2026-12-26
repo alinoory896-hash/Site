@@ -26,7 +26,8 @@ const suites = [
   'p22-v66-hardening.js',
   'p23-idb-transaction.js',
   'p24-material3.js',
-  'p25-v652-hardening.js'
+  'p25-v652-hardening.js',
+  'p26-wipe-regression.js'
 ];
 
 let failed = 0;

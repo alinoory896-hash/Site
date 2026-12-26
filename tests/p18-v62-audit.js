@@ -30,9 +30,9 @@ test('views.js بنر یادآوری پشتیبان‌گیری ۱۴ روزه و 
   assert.ok(views.includes('data-action="print"'));
 });
 
-test('نسخه sw.js برابر v65.2.2 و package.json برابر 65.2.2 است', () => {
-  assert.ok(read('sw.js').includes("CACHE_PREFIX + 'v65.2.2'"));
-  assert.ok(read('package.json').includes('"version": "65.2.2"'));
+test('نسخه sw.js برابر v65.2.3 و package.json برابر 65.2.3 است', () => {
+  assert.ok(read('sw.js').includes("CACHE_PREFIX + 'v65.2.3'"));
+  assert.ok(read('package.json').includes('"version": "65.2.3"'));
 });
 
 console.log(`\nنتیجه p18-v65-audit: ${pass} موفق، ${fail} ناموفق`);

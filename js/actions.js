@@ -30,12 +30,37 @@ async function restoreFile(inp) {
 async function wipe() {
   if (!(await UI.confirm('پاک‌سازی کامل', 'همه اطلاعات پاک می‌شود. این کار بازگشت‌ناپذیر است.', 'ادامه', true))) return;
   const r = await UI.ask('تأیید نهایی', [{ name: 'w', label: 'برای تأیید بنویسید: حذف', value: '' }]);
-  if (!r || (r.w || '').trim() !== 'حذف') { toast('تأیید نشد'); return; }
-  await Vault.disable(null, VAULT_KEYS);
-  await DB.replaceWithLock(DB.empty());
-  Object.keys(localStorage).filter(k => k === DB.AUTOSNAP_KEY || k === PIN_KEY || k === ERR_LOG_KEY || k === PIN_LOCK_KEY || k.startsWith(DB.KEY + '-corrupt-')).forEach(k => localStorage.removeItem(k));
-  if (typeof IDBStore !== 'undefined') await IDBStore.remove(DB.AUTOSNAP_KEY);
-  toast('همه داده‌ها پاک شد'); render();
+  if (!r || String(r.w || '').trim() !== 'حذف') { toast('تأیید نشد'); return; }
+
+  // تغییر وضعیت Vault و جایگزینی دیتابیس باید زیر همان قفل بین‌تب انجام شوند.
+  // فهرست کلیدهای حساس از تابع مرکزی برنامه دریافت می‌شود.
+  await DB.withVaultLock(async () => {
+    const sensitiveKeys = getVaultKeys();
+    if (Vault.active()) {
+      await Vault.disable(null, sensitiveKeys, async () => {
+        if (typeof IDBStore !== 'undefined' && IDBStore && IDBStore.isSupported()) await DB.syncToIDB();
+      });
+    }
+
+    // داخل قفل از replace استفاده می‌کنیم تا قفل تو در تو ایجاد نشود.
+    await DB.replace(DB.empty());
+
+    const extraKeys = Object.keys(localStorage).filter(k =>
+      k === DB.AUTOSNAP_KEY || k === PIN_KEY || k === ERR_LOG_KEY || k === PIN_LOCK_KEY ||
+      k.startsWith(DB.KEY + '-corrupt-')
+    );
+    for (const key of extraKeys) localStorage.removeItem(key);
+
+    if (typeof IDBStore !== 'undefined' && IDBStore && IDBStore.isSupported()) {
+      for (const key of sensitiveKeys) {
+        if (key !== DB.KEY) await IDBStore.remove(key);
+      }
+    }
+    DB.notifyVaultChanged(false);
+  });
+
+  toast('همه داده‌ها با موفقیت پاک شد');
+  render();
 }
 
 /* ===== نگاشت صریح رویدادها (جایگزین کامل handlerهای قدیمی و window.*) (P2-7) ===== */
@@ -72,7 +97,7 @@ const ACTIONS = {
   'cancel-edit-tx': () => { EDIT = null; render(); },
   'tx-prev': () => { TXPAGE = Math.max(0, TXPAGE - 1); render(); },
   'tx-next': el => { TXPAGE = Math.min(Number(el.dataset.max || 0), TXPAGE + 1); render(); },
-  'wipe': () => wipe(),
+  'wipe': () => safe(async () => wipe()),
   'del-acc': el => UI.confirm('حذف حساب', 'این حساب حذف شود؟ (حساب دارای تراکنش فقط بایگانی می‌شود)', 'حذف', true).then(ok => ok && safe(async () => { await Accounts.remove(el.dataset.id); toast('حذف شد'); render(); })),
   'rename-acc': el => safe(async () => {
     const a = DB.get().accounts.find(x => x.id === el.dataset.id); if (!a) return;

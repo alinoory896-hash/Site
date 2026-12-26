@@ -71,7 +71,7 @@ test('P6-7: صفحه قفل PIN دارای #pinError درون‌فرمی و شم
 test('P6-8: داشبورد حالت خالی کارت راهنمای ۳مرحله‌ای دارد و گزارش‌ها بازه‌های آماده دارند', () => {
   assert.match(app, /onboard-steps/);
   assert.match(app, /rep-preset/);
-  assert.match(sw, /'v65.2.2'/);
+  assert.match(sw, /'v65.2.3'/);
 });
 
 console.log(`\nنتیجه P6: ${pass} موفق، ${fail} ناموفق`);

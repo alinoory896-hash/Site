@@ -1,6 +1,6 @@
 {
   "name": "capital-manager",
-  "version": "65.2.2",
+  "version": "65.2.3",
   "private": true,
   "description": "مدیریت سرمایه — نرم‌افزار آفلاین مدیریت مالی شخصی و کسب‌وکار با تقویم شمسی",
   "scripts": {

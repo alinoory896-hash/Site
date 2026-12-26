@@ -116,9 +116,9 @@ async function test(name, fn) {
     assert.ok(actions.includes('tags: Array.isArray(t.tags)'), 'حفظ tags در dup-tx نیست');
   });
 
-  await test('نسخه sw.js برابر v65.2.2 و package.json برابر 65.2.2 است', () => {
-    assert.ok(read('sw.js').includes("CACHE_PREFIX + 'v65.2.2'"));
-    assert.ok(read('package.json').includes('"version": "65.2.2"'));
+  await test('نسخه sw.js برابر v65.2.3 و package.json برابر 65.2.3 است', () => {
+    assert.ok(read('sw.js').includes("CACHE_PREFIX + 'v65.2.3'"));
+    assert.ok(read('package.json').includes('"version": "65.2.3"'));
   });
 
   console.log(`\nنتیجه p20-v65-tags: ${pass} موفق، ${fail} ناموفق`);

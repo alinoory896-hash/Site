@@ -94,9 +94,9 @@ async function test(name, fn) {
     assert.strictEqual(schemaMod.SCHEMA_VERSION, sb.DB.SCHEMA_VERSION, 'نسخه اسکیما در ESM و کلاسیک باید برابر باشد');
   });
 
-  await test('نسخه sw.js برابر v65.2.2 و package.json برابر 65.2.2 است', () => {
-    assert.ok(read('sw.js').includes("CACHE_PREFIX + 'v65.2.2'"));
-    assert.ok(read('package.json').includes('"version": "65.2.2"'));
+  await test('نسخه sw.js برابر v65.2.3 و package.json برابر 65.2.3 است', () => {
+    assert.ok(read('sw.js').includes("CACHE_PREFIX + 'v65.2.3'"));
+    assert.ok(read('package.json').includes('"version": "65.2.3"'));
   });
 
   console.log(`\nنتیجه p21-v65-audit: ${pass} موفق، ${fail} ناموفق`);

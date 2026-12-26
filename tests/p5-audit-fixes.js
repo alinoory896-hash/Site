@@ -137,7 +137,7 @@ async function test(name, fn) {
     const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
     assert.match(sw, /SKIP_WAITING/);
     assert.match(sw, /skipWaiting\s*\(/);
-    assert.match(sw, /'v65.2.2'/);
+    assert.match(sw, /'v65.2.3'/);
   });
 
   await test('P5-5: app.js restoreFile باید قبل از file.text() اندازه را چک کند و فایل را فقط یک‌بار بخواند', async () => {

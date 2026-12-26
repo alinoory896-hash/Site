@@ -148,7 +148,7 @@ test('P8-6: فیلتر حساب، مرتب‌سازی، انتخابگر شمس�
 
 test('P8-7: نسخه sw.js برابر v65 است و CSS جدید اضافه شده', () => {
   assert.match(swSrc, /Service Worker نسخه‌دار v65/);
-  assert.match(swSrc, /CACHE_PREFIX \+ 'v65.2.2'/);
+  assert.match(swSrc, /CACHE_PREFIX \+ 'v65.2.3'/);
   assert.match(cssSrc, /\.budget-progress/);
   assert.match(cssSrc, /\.goal-item/);
   assert.match(cssSrc, /\.rec-item/);

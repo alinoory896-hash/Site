@@ -86,7 +86,7 @@ async function test(name, fn) {
   await test('P7-5: کامنت و نسخه کش sw.js هر دو v65.2 هستند', () => {
     const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
     assert.match(sw, /Service Worker نسخه‌دار v65/);
-    assert.match(sw, /CACHE_PREFIX \+ 'v65.2.2'/);
+    assert.match(sw, /CACHE_PREFIX \+ 'v65.2.3'/);
   });
 
   console.log(`\nنتیجه P7: ${pass} موفق، ${fail} ناموفق`);

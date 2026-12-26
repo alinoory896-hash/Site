@@ -1,6 +1,6 @@
-/* Service Worker نسخه‌دار v65.2.2: HTML شبکه‌اول، دارایی‌های ثابت stale-while-revalidate */
+/* Service Worker نسخه‌دار v65.2.3: HTML شبکه‌اول، دارایی‌های ثابت stale-while-revalidate */
 const CACHE_PREFIX = 'capital-manager-';
-const CACHE = CACHE_PREFIX + 'v65.2.2';
+const CACHE = CACHE_PREFIX + 'v65.2.3';
 const ASSETS = [
   './index.html',
   './manifest.json',

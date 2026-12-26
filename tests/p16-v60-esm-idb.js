@@ -102,9 +102,9 @@ function makeMockIDB() {
     assert.strictEqual(DB.storageHealth().lastPersistedRev, 1);
   });
 
-  await test('نسخه sw.js برابر v65.2.2 و package.json برابر 65.2.2 است', () => {
-    assert.ok(read('sw.js').includes("CACHE_PREFIX + 'v65.2.2'"));
-    assert.ok(read('package.json').includes('"version": "65.2.2"'));
+  await test('نسخه sw.js برابر v65.2.3 و package.json برابر 65.2.3 است', () => {
+    assert.ok(read('sw.js').includes("CACHE_PREFIX + 'v65.2.3'"));
+    assert.ok(read('package.json').includes('"version": "65.2.3"'));
   });
 
   console.log(`\nنتیجه p16-v65-esm-idb: ${pass} موفق، ${fail} ناموفق`);
